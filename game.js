@@ -687,7 +687,7 @@ function step(inp, now, dt) {
       st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now); fx('bump');
       st.a = wrap(st.a + Math.sign(da || 1) * 0.25); r.a = wrap(r.a - Math.sign(da || 1) * 0.25);
       const vv = (st.v + r.v) / 2; st.v = vv * 0.92; r.v = vv;
-      if (st.phaser >= 3) st.phaser--;
+      if (st.phaser > 1) st.phaser--;               // you keep your guns until you take a hit: each hit costs one
     } else if (Math.abs(da) < 0.6 && Math.abs(r.s - st.s) < 0.9 && !r.nearT) { r.nearT = now; addPts(75, 'CLOSE', tubePoint(frame(r.s), r.a, SHIP_R)); }
     if (r.nearT && now - r.nearT > 5) r.nearT = 0;
   }
@@ -695,14 +695,14 @@ function step(inp, now, dt) {
     if (!b.alive || !(s0 < b.s && st.s >= b.s)) continue;
     b.alive = false;
     if (Math.abs(wrap(st.a - b.a)) < 0.4) {
-      const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1)); fx('upgrade', st.phaser, b.gold);   // blue +1 gun, gold +2: single, double, triple, QUAD
+      const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1)); fx('upgrade', st.phaser, b.gold);
+      st.energy = 100; st.inv = Math.max(st.inv, 0.6);   // an upgrade also rebuilds the whole ship, so you can use the new guns right away   // blue +1 gun, gold +2: single, double, triple, QUAD
       const name = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'][st.phaser] + ' PHASERS' + (st.phaser === 4 ? '!!' : '!');
       addPts(st.phaser > before ? (b.gold ? 1500 : 500) * (st.phaser - 1) / 2 + 250 : 1000, st.phaser > before ? name : 'MAXED OUT', tubePoint(frame(b.s), b.a, SHIP_R));
     }
   }
   if (st.boosting) { st.burnPts = (st.burnPts || 0) + dt * 40 * st.burnPow; if (st.burnPts >= 40) { addPts(40, 'BURN'); st.burnPts = 0; } }
   st.pos = 1 + rivals.filter(r => r.s > st.s).length;
-  if (st.phaser >= 2 && SHIP_CELLS.some(([x], j) => Math.abs(x) > 1.2 && !st.att[j])) st.phaser = 1;   // wing guns need the wing tips
   // obstacles crossed this step
   for (const o of obstacles) {
     if (o.passed || !(s0 < o.s && st.s >= o.s)) continue;
