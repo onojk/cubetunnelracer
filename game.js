@@ -12,7 +12,7 @@ const TEST = qs.has('test');            // headless test mode: no audio, synthet
 
 // ------------------------------------------------------------------ renderer + scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(qs.has('hq') ? Math.min(devicePixelRatio, 1.5) : 1);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 document.body.prepend(renderer.domElement);
@@ -52,7 +52,7 @@ for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.ti
 const setTint = (a, b, rgb) => { for (let i = a; i < b; i++) aTint.set(rgb, i * 3); };
 setTint(I_OBS, I_PK, [1.25, 0.38, 0.16]);      // obstacles burn warm
 setTint(I_PK, I_SHIP, [0.5, 1.0, 0.95]);      // pickups burn cyan
-setTint(I_SHIP, I_TRAIL, [1, 1, 1]);
+setTint(I_SHIP, I_TRAIL, [1.35, 1.3, 1.2]);
 setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
 geo.setAttribute('aTile', new THREE.InstancedBufferAttribute(aTile, 1));
 const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
@@ -61,7 +61,7 @@ geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(aTint, 3));
 
 const mat = new THREE.ShaderMaterial({
   uniforms: { map: { value: tex }, uGrid: { value: ATLAS.grid }, uTiles: { value: ATLAS.tiles },
-              uFog: { value: FOG }, uDensity: { value: 0.016 }, uFlash: { value: 0 } },
+              uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 } },
   vertexShader: /* glsl */`
     attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint;
     uniform float uGrid; uniform float uTiles;
@@ -84,7 +84,7 @@ const mat = new THREE.ShaderMaterial({
     void main() {
       vec3 tx = texture2D(map, vUv).rgb;
       vec3 v = cameraPosition - vW; float d = length(v); v /= d;
-      float lit = 0.22 + 0.62 * abs(dot(normalize(vN), v));
+      float lit = 0.11 + 0.42 * abs(dot(normalize(vN), v));
       vec3 c = tx * lit + tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22;
       float fog = 1.0 - exp(-d * uDensity);
       c = mix(c, uFog, clamp(fog, 0.0, 1.0));
@@ -354,17 +354,23 @@ function draw(now, dt) {
   const pulse = Math.exp(-sinceBeat * 7) * (0.5 + 0.5 * bass);
   // ---- wall rings (recycled around the ship)
   const base = st.s - BEHIND, twist = 0.05;
-  for (let r = 0; r < NR; r++) {
-    let s = ((r * SP - base) % LEN + LEN) % LEN + base;
-    const F = frame(s);
-    const ahead = s - st.s, grow = clamp((LEN - BEHIND - ahead) / 10);
+  for (let r = 0; r < NR; r++) {          // hot loop: no allocations, writes straight into the instance arrays
+    const s = ((r * SP - base) % LEN + LEN) % LEN + base;
+    const F = frame(s), C = F.C, T = F.T, N1 = F.N1, N2 = F.N2;
+    const ahead = s - st.s, grow = clamp((LEN - BEHIND - ahead) / 10) * SP * 0.97;
     const wave = Math.exp(-(((ahead - sinceBeat * 160) / 4) ** 2)) * (0.4 + 0.6 * bass);
+    const far = clamp(1.2 - ahead / 110), g0 = 0.06 + 0.8 * wave + 0.12 * pulse;
     for (let k = 0; k < NA; k++) {
-      const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s;
-      const R = radial(F, a), X = cross(F.T, R), Z = mul(R, -1);
-      put(i, add(F.C, mul(R, RAD)), X, F.T, Z, SP * 0.97 * grow);
-      const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.55 : 0;
-      aGlow[i] = clamp(0.1 + tw + 0.85 * wave + 0.15 * pulse) * clamp(1.2 - ahead / 110);
+      const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s, ca = Math.cos(a), sa = Math.sin(a);
+      const Rx = N1[0] * ca + N2[0] * sa, Ry = N1[1] * ca + N2[1] * sa, Rz = N1[2] * ca + N2[2] * sa;
+      const Xx = T[1] * Rz - T[2] * Ry, Xy = T[2] * Rx - T[0] * Rz, Xz = T[0] * Ry - T[1] * Rx;
+      const o = i * 16;
+      M[o] = Xx * grow; M[o + 1] = Xy * grow; M[o + 2] = Xz * grow; M[o + 3] = 0;
+      M[o + 4] = T[0] * grow; M[o + 5] = T[1] * grow; M[o + 6] = T[2] * grow; M[o + 7] = 0;
+      M[o + 8] = -Rx * grow; M[o + 9] = -Ry * grow; M[o + 10] = -Rz * grow; M[o + 11] = 0;
+      M[o + 12] = C[0] + Rx * RAD; M[o + 13] = C[1] + Ry * RAD; M[o + 14] = C[2] + Rz * RAD; M[o + 15] = 1;
+      const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.5 : 0;
+      aGlow[i] = Math.min(1, g0 + tw) * far;
     }
   }
   // ---- obstacles: fly in out of the wall, sit, smash
@@ -384,7 +390,7 @@ function draw(now, dt) {
       let sc = SP * 0.94 * (0.4 + 0.6 * ee);
       if (sm >= 0) { p = add(p, add(mul(R, -sm * 9), mul(F.T, sm * 14 * (c.fly - 0.3)))); sc *= clamp(1 - sm * 1.4); }
       put(c.i, p, X, Y, Z, sc);
-      aGlow[c.i] = clamp(0.75 + 0.35 * pulse + 0.4 * (1 - ee), 0, 1.4) * clamp(1.3 - ahead / 110);
+      aGlow[c.i] = clamp(1.0 + 0.3 * pulse + 0.3 * (1 - ee), 0, 1.5) * clamp(1.35 - ahead / 110);
     }
     if (ahead < -12 || (sm > 0.8)) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else keep.push(o);
   }
@@ -398,7 +404,7 @@ function draw(now, dt) {
     const F = frame(p.s), R = radial(F, p.a), sp = now * 3 + j;
     const X = norm(add(mul(cross(F.T, R), Math.cos(sp)), mul(F.T, Math.sin(sp)))), Z = mul(R, -1), Y = cross(Z, X);
     put(I_PK + j, add(F.C, mul(R, SHIP_R)), X, Y, Z, 0.5 + 0.12 * pulse);
-    aGlow[I_PK + j] = 0.9 + 0.4 * pulse;
+    aGlow[I_PK + j] = 1.2 + 0.4 * pulse;
   });
   // ---- ship
   const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-st.w * 0.11, -0.5, 0.5) - (st.dashT > 0 ? st.dashDir * 0.6 : 0);
@@ -409,7 +415,7 @@ function draw(now, dt) {
     if (st.dead) { hide(I_SHIP + j); return; }
     const p = add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz));
     put(I_SHIP + j, p, X, Fs.T, Z, 0.42);
-    aGlow[I_SHIP + j] = (st.inv > 0 && Math.floor(now * 20) % 2) ? 0 : 0.55 + 0.25 * pulse + (st.boosting ? 0.3 : 0);
+    aGlow[I_SHIP + j] = (st.inv > 0 && Math.floor(now * 20) % 2) ? 0.1 : 0.95 + 0.2 * pulse + (st.boosting ? 0.3 : 0);
   });
   // ---- engine trail (left behind in world space)
   if (!st.dead) for (const sx of [-0.44, 0.44]) {
@@ -435,9 +441,9 @@ function draw(now, dt) {
   mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true;
 
   // ---- camera: behind and above the ship, "down" is the wall under the ship
-  const camS = st.s - 4.0, Fc = frame(camS), Rc = radial(Fc, st.camA);
+  const camS = st.s - 4.8, Fc = frame(camS), Rc = radial(Fc, st.camA);
   const sh = st.shake;
-  const cp = add(add(Fc.C, mul(Rc, RAD - 2.75)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
+  const cp = add(add(Fc.C, mul(Rc, RAD - 3.25)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
   const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA), RAD - 2.6));
   camera.position.set(...cp); camera.up.set(...mul(Rc, -1)); camera.lookAt(...look);
   const fovT = 70 + 30 * clamp((st.v - 28) / 55) + (st.boosting ? 7 : 0);
