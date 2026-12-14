@@ -299,12 +299,12 @@ function makePlan(seed) {
     ev.push({ t, type: 'obs', arcs, spin, kind, safe: g });
     last = t; prevGap = g;
   }
-  // beacon buoys: blue every ~25 s, one rare gold; placed off the safe line next to an obstacle
+  // beacon buoys: blue every ~16 s (+1 gun), one rare gold (+2); placed off the safe line next to an obstacle
   const obsEv = ev.filter(e => e.type === 'obs');
   let lastB = 8; const goldT = songDur * (0.4 + rnd() * 0.3); let goldDone = false;
   for (const o of obsEv) {
     const isGold = !goldDone && o.t > goldT;
-    if (!isGold && o.t - lastB < 22) continue;
+    if (!isGold && o.t - lastB < 16) continue;
     lastB = o.t; if (isGold) goldDone = true;
     ev.push({ t: o.t + 0.35, type: 'beacon', gold: isGold, a: wrap(o.safe + (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.5)) });
   }
@@ -576,7 +576,7 @@ function drawRivals(now, dark) {
 }
 
 // ------------------------------------------------------------------ phasers: one shot per gun in the air (single / double / triple)
-const GUNS = { 1: [0], 2: [-0.3, 0.3], 3: [0, -0.3, 0.3] };
+const GUNS = { 1: [0], 2: [-0.3, 0.3], 3: [0, -0.3, 0.3], 4: [-0.44, -0.15, 0.15, 0.44] };   // 1 to 4 wide
 // blasters: hold fire for rapid bolts (12 volleys a second). Every volley drains the plasma magazine; it refills fast once
 // you ease off the trigger, but run it dry and the guns lock until it's back to 35%.
 const FIRE_RATE = 12, PLASMA_COST = 1.4, PLASMA_REFILL = 30, PLASMA_DELAY = 0.3;
@@ -672,7 +672,7 @@ function step(inp, now, dt) {
       st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now);
       st.a = wrap(st.a + Math.sign(da || 1) * 0.25); r.a = wrap(r.a - Math.sign(da || 1) * 0.25);
       const vv = (st.v + r.v) / 2; st.v = vv * 0.92; r.v = vv;
-      if (st.phaser === 3) st.phaser = 2;
+      if (st.phaser >= 3) st.phaser--;
     } else if (Math.abs(da) < 0.6 && Math.abs(r.s - st.s) < 0.9 && !r.nearT) { r.nearT = now; addPts(75, 'CLOSE', tubePoint(frame(r.s), r.a, SHIP_R)); }
     if (r.nearT && now - r.nearT > 5) r.nearT = 0;
   }
@@ -680,13 +680,14 @@ function step(inp, now, dt) {
     if (!b.alive || !(s0 < b.s && st.s >= b.s)) continue;
     b.alive = false;
     if (Math.abs(wrap(st.a - b.a)) < 0.4) {
-      st.phaser = b.gold ? 3 : Math.max(st.phaser, 2);
-      addPts(b.gold ? 1500 : 500, b.gold ? 'TRIPLE PHASERS!' : 'DOUBLE PHASERS', tubePoint(frame(b.s), b.a, SHIP_R));
+      const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1));   // blue +1 gun, gold +2: single, double, triple, QUAD
+      const name = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'][st.phaser] + ' PHASERS' + (st.phaser === 4 ? '!!' : '!');
+      addPts(st.phaser > before ? (b.gold ? 1500 : 500) * (st.phaser - 1) / 2 + 250 : 1000, st.phaser > before ? name : 'MAXED OUT', tubePoint(frame(b.s), b.a, SHIP_R));
     }
   }
   if (st.boosting) { st.burnPts = (st.burnPts || 0) + dt * 40 * st.burnPow; if (st.burnPts >= 40) { addPts(40, 'BURN'); st.burnPts = 0; } }
   st.pos = 1 + rivals.filter(r => r.s > st.s).length;
-  if (st.phaser === 2 && SHIP_CELLS.some(([x], j) => Math.abs(x) > 1.2 && !st.att[j])) st.phaser = 1;
+  if (st.phaser >= 2 && SHIP_CELLS.some(([x], j) => Math.abs(x) > 1.2 && !st.att[j])) st.phaser = 1;   // wing guns need the wing tips
   // obstacles crossed this step
   for (const o of obstacles) {
     if (o.passed || !(s0 < o.s && st.s >= o.s)) continue;
@@ -696,7 +697,7 @@ function step(inp, now, dt) {
     if (hit && st.inv === 0 && !st.dead) {
       st.energy -= 22; st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
       o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8);
-      if (st.phaser === 3) st.phaser = 2;
+      if (st.phaser > 1) st.phaser--;
     } else if (!hit) { addPts(50 * st.combo, 'DODGE'); }
   }
   for (const p of pickups) {
@@ -829,7 +830,7 @@ function draw(now, dt) {
     putBolt(I_SHOT + 2 * j + 1, P, X, F.T, Z, 0.09, len * 0.8);        // white-hot core
     aGlow[I_SHOT + 2 * j] = 1.5; aGlow[I_SHOT + 2 * j + 1] = 2.6;
   }
-  // ---- beacon buoys: base, mast, pulsing light (blue = double phasers, gold = triple)
+  // ---- beacon buoys: base, mast, pulsing light (blue = one more gun, gold = two more)
   if (!TICKED) for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
   for (let j = 0; j < BEACON_MAX / 3; j++) {
     const b = beacons[j];
@@ -1308,7 +1309,7 @@ function frameBody() {
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
   $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
-  $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS'][st.phaser];
+  $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS', 'QUAD PHASERS'][st.phaser];
   drawPops();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
   else { $('time').textContent = `${fmt(Math.max(0, now - segT0))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
