@@ -323,7 +323,7 @@ const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
     lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, shots: [], pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
-    pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
+    pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
   for (let i = I_OBS; i < N_ALL; i++) if (i < I_SHIP || i >= I_TRAIL) hide(i);
@@ -697,6 +697,18 @@ function showCombo() { const el = document.getElementById('combo'); el.textConte
 // ------------------------------------------------------------------ draw everything for this frame
 let twPh = new Float32Array(N_WALL).map(() => Math.random() * 6.28), twF = new Float32Array(N_WALL).map(() => 1 + Math.random() * 4);
 let lastOnsetIdx = 0;
+// passed / blown-away things leave the lists at a fixed tick (replays): rivals read these lists, so this is simulation
+function cullSim(now) {
+  let w = 0;
+  for (const o of obstacles) {
+    const sm = o.smashed >= 0 ? now - o.smashed : -1;
+    if (o.s - st.s < -12 || sm > 0.8) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else obstacles[w++] = o;
+  }
+  obstacles.length = w;
+  for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
+  const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX); pickups.length = 0; pickups.push(...pk2);
+  for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
+}
 // ship cubes break off / get beamed back in as energy changes
 function syncAtt(now) {
   const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-(st.w + st.pitchV) * 0.1, -0.85, 0.85);
@@ -771,7 +783,7 @@ function draw(now, dt) {
       put(c.i, p, X, Y, Z, sc);
       aGlow[c.i] = clamp(1.0 + 0.3 * pulse + 0.3 * (1 - ee), 0, 1.5) * clamp(1.35 - ahead / 110);
     }
-    if (ahead < -12 || (sm > 0.8)) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else keep.push(o);
+    if (!TICKED && (ahead < -12 || (sm > 0.8))) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else keep.push(o);
   }
   obstacles.length = 0; obstacles.push(...keep);
   // ---- phaser shots: bright streaks
@@ -783,7 +795,7 @@ function draw(now, dt) {
     aGlow[I_SHOT + j] = 2.2;
   }
   // ---- beacon buoys: base, mast, pulsing light (blue = double phasers, gold = triple)
-  for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
+  if (!TICKED) for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
   for (let j = 0; j < BEACON_MAX / 3; j++) {
     const b = beacons[j];
     for (let q = 0; q < 3; q++) {
@@ -797,8 +809,7 @@ function draw(now, dt) {
   }
   // ---- pickups
   for (let j = 0; j < PK_MAX; j++) hide(I_PK + j);
-  const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX);
-  pickups.length = 0; pickups.push(...pk2);
+  if (!TICKED) { const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX); pickups.length = 0; pickups.push(...pk2); }
   pickups.forEach((p, j) => {
     if (!p.alive) return;
     const F = frame(p.s), R = radial(F, p.a), sp = now * 3 + j;
@@ -876,7 +887,7 @@ function draw(now, dt) {
   }
   // ---- pit runway: a strip of green landing lights on one side of the tube, chasing forward
   let pi = 0;
-  for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
+  if (!TICKED) for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
   for (const pt of pits) {
     if (pt.s0 - st.s > 115) continue;
     for (let s = pt.s0; s <= pt.s1 && pi < PIT_MAX; s += 1.5) {
@@ -994,7 +1005,7 @@ async function startSong(song) {
   let res;
   if (TEST || !song.path) { res = syntheticSong(); testT0 = perfNow(); }
   else {
-    actx = actx || new AudioContext();
+    actx = actx || new AudioContext(FILM ? (REPLAY.sr ? { sampleRate: REPLAY.sr } : {}) : { sampleRate: 48000 });
     const buf = await actx.decodeAudioData(await (await fetch(song.path)).arrayBuffer());
     songBuf = buf; songDur = buf.duration; res = analyse(buf);
   }
@@ -1167,9 +1178,9 @@ function frameBody() {
       simT += PHYS_DT;
       const ti = FILM ? filmInput() : recInput(inp, first); first = false; tickN++;
       while (planIdx < plan.length && plan[planIdx].t - LEAD <= simT) spawn(plan[planIdx++], simT);
-      step(ti, simT, PHYS_DT); syncAtt(simT);
-      if (tickN % 600 === 0) {         // checkpoints: the film compares itself against these to prove it's the same race
-        const ck = [tickN, Math.round(st.s * 1000), Math.round(st.score), Math.round(st.energy * 1000)];
+      step(ti, simT, PHYS_DT); syncAtt(simT); cullSim(simT);
+      if (tickN % 120 === 0) {         // checkpoints: the film compares itself against these to prove it's the same race
+        const ck = [tickN, Math.round(st.s * 1000), Math.round(st.score), Math.round(st.energy * 1000), Math.round(st.a * 1e5), obstacles.length, rivals.reduce((m, r) => m + Math.round(r.s), 0)];
         if (REC) recChecks.push(ck);
         else { const want = REPLAY.checks && REPLAY.checks.find(c => c[0] === tickN); if (want && want.join() !== ck.join()) filmDesync.push([want, ck]); }
       }
@@ -1230,10 +1241,11 @@ function filmInput() {
   if (filmIdx >= L.length) return unpackInput(0, 0);
   filmRun++; return unpackInput(L[filmIdx][1], L[filmIdx][2]);
 }
+function songMeta() { return { dur: songDur, onsets: onsets.length, plan: plan.length, planSum: Math.round(plan.reduce((m, e) => m + e.t * 1000, 0)) }; }
 function saveReplay(complete, why) {
   if (!curSong || !tickN) return;
   const rp = { v: 1, song: { path: curSong.path, title: curSong.title, album: curSong.album }, mode, seed: recSeed, mirrors: MIRRORS, wall: WALL,
-    ticks: tickN, endT: simT, complete: !!complete, why: why || '', score: Math.round(st.score), finishT: st.finishT || null,
+    ticks: tickN, endT: simT, sr: actx ? actx.sampleRate : null, meta: songMeta(), complete: !!complete, why: why || '', score: Math.round(st.score), finishT: st.finishT || null,
     date: new Date().toISOString(), checks: recChecks, inputs: recLog };
   const txt = JSON.stringify(rp);
   try { localStorage.setItem('ctr_last_replay', txt); } catch (e) {}
@@ -1255,4 +1267,4 @@ if (FILM) {
   if (TEST) startSong(songs[sel]);
   loop();
 }
-window.__ctr = { pits, shipCubes: () => st.att.filter(Boolean).length, rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, finish: () => finish(false, 'test'), obstacles, plan: () => plan };
+window.__ctr = { pits, shipCubes: () => st.att.filter(Boolean).length, rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, dbg: () => ({ sr: actx && actx.sampleRate, meta: songMeta(), want: REPLAY && REPLAY.meta, wantSr: REPLAY && REPLAY.sr }), finish: () => finish(false, 'test'), obstacles, plan: () => plan };
