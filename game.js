@@ -1252,7 +1252,7 @@ function frameBody() {
   const inp = readInput();
   adjustWall(inp);
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
-  if (state === 'menu' && BIND && inp.padName && (!BIND.prevSong || !BIND.nextSong) && !songBtnAsked) { songBtnAsked = true; startSetup(['prevSong', 'nextSong'], true); return; }
+  // (no pop-up setup here any more: the menu must answer the D-pad and A the moment it appears)
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); }
   if (state === 'menu' || state === 'over') {
@@ -1274,7 +1274,7 @@ function frameBody() {
     if (inp.rnd || inp.padY) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
 
     if (inp.ok) startSong(songs[sel]);
-    if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'controller: ' + inp.padName + ' — C = set up buttons';
+    if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'D-pad: pick a song · A / START: race' + (BIND && (!BIND.prevSong || !BIND.nextSong) ? ' · press C once to set L2 / R2 for changing songs mid-race' : '');
     // attract mode: keep flying the tunnel behind the menu
     if (!st.s && st.s !== 0) resetState();
     st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
