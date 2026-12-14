@@ -11,6 +11,12 @@ python3 make_assets.py     # builds atlas.jpg + songs.json from your art and mus
 ./play.sh                  # serves the game locally and opens it full-screen in Chrome
 ```
 
+## Racing
+
+You race a field of 12 art-cube ships: **3 serious contenders** (they glow magenta, cyan and gold) and 9 stragglers — some of them deliberate blockers who drift into your line. Bumping anyone knocks cubes off both ships. Everyone has brake lights and headlamps, which help light the dark sections.
+
+**Phasers (X / F)**: one shot per gun in the air at a time, Space Invaders style. Grab a blue **beacon buoy** for double phasers, a rare gold one for triple. Shots chip cubes out of obstacle walls — start early enough and you can blast a hole to fly through. Damage steps you back down. Points pop up live for dodges, blasts, hits, close passes, beacons and burns.
+
 ## Modes
 
 - **Survive the Song** — make it to the end of the track; score from distance, dodges and pickup combos.
@@ -28,6 +34,7 @@ Each song keeps its own top-10 table (fastest times / high scores) with arcade-s
 | Turbo afterburner (own meter; locks out when emptied until it recharges; wait and it overcharges to 200% for a stronger, longer, blue burn) | Space | A |
 | Brake | Shift | B |
 | Turbo pitch (sideways kick with momentum — taps stack) | Q / E | L1 / R1 |
+| Fire phasers | F | X |
 | Headlights on / off | L | Y |
 | Pause / start | Esc / Enter | START |
 | Pick song · switch mode | ↑ ↓ · ← → | D-pad |

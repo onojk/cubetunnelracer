@@ -51,7 +51,11 @@ for (const layer of [0, 1]) for (const [ri, rr] of [0, 1.05, 2.1, 3.15, 4.2, 5.0
   for (let k = 0; k < n; k++) END_CELLS.push({ layer, ri, rr, ang: k * 2 * Math.PI / n + layer * 0.3, k });
 }
 const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CELLS.length;
-const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, N_ALL = I_FIN + FIN_MAX;
+// rival ships: a smaller delta of art cubes; the last two cells are brake lights, the first is the headlamp nose
+const RC = 0.42, RIVAL_CELLS = [[0, 2 * RC, 0], [0, RC, 0], [0, 0, 0], [0, -RC, 0], [RC, 0, 0], [-RC, 0, 0], [RC, -RC, 0], [-RC, -RC, 0],
+  [2 * RC, -RC, 0], [-2 * RC, -RC, 0], [0, -RC, RC], [RC, -1.7 * RC, 0], [-RC, -1.7 * RC, 0]];
+const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 8, BEACON_MAX = 8 * 3;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX, N_ALL = I_BCN + BEACON_MAX;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
@@ -70,7 +74,9 @@ setTint(I_SHIP, I_TRAIL, [1.35, 1.3, 1.2]);
 setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
 setTint(I_PIT, I_BEAM, [0.35, 1.0, 0.55]);      // pit runway: green
 setTint(I_BEAM, I_FIN, [0.5, 1.0, 1.0]);      // repair beams: cyan
-setTint(I_FIN, N_ALL, [1.2, 1.2, 1.2]);        // finish line
+setTint(I_FIN, I_RIV, [1.2, 1.2, 1.2]);        // finish line
+setTint(I_SHOT, I_BCN, [0.7, 1.3, 1.6]);        // phaser shots
+setTint(I_BCN, N_ALL, [0.5, 0.8, 1.6]);         // beacons
 const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aTile', tileAttr);
 const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
@@ -91,7 +97,8 @@ let WALL = +(localStorage.getItem('ctr_wall') || 0.5);
 const mat = new THREE.ShaderMaterial({
   uniforms: { map: { value: tex }, uGrid: { value: ATLAS.grid }, uTiles: { value: ATLAS.tiles },
               uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 }, uWall: { value: 0.5 }, uEnv: { value: envRT.texture },
-              uDark: { value: 0 }, uLamp: { value: 0 }, uLampPos: { value: new THREE.Vector3() }, uLampDir: { value: new THREE.Vector3(0, 1, 0) } },
+              uDark: { value: 0 }, uLamp: { value: 0 }, uLampPos: { value: new THREE.Vector3() }, uLampDir: { value: new THREE.Vector3(0, 1, 0) },
+              uRL: { value: [0, 0, 0, 0] }, uRLPos: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) }, uRLDir: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 1, 0)) } },
   vertexShader: /* glsl */`
     attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint; attribute float aWall; attribute float aMirror;
     uniform float uWall; varying float vDim; varying float vMirror; varying float vWallF;
@@ -111,7 +118,8 @@ const mat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: /* glsl */`
     uniform samplerCube uEnv; uniform sampler2D map; uniform vec3 uFog;
-    uniform float uDark; uniform float uLamp; uniform vec3 uLampPos; uniform vec3 uLampDir; uniform float uDensity; uniform float uFlash;
+    uniform float uDark; uniform float uLamp; uniform vec3 uLampPos; uniform vec3 uLampDir;
+    uniform float uRL[4]; uniform vec3 uRLPos[4]; uniform vec3 uRLDir[4]; uniform float uDensity; uniform float uFlash;
     varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint; varying float vDim; varying float vMirror; varying float vWallF;
     void main() {
       vec3 tx = texture2D(map, vUv).rgb;
@@ -123,6 +131,11 @@ const mat = new THREE.ShaderMaterial({
       vec3 Lv = vW - uLampPos; float ld = length(Lv); Lv /= max(ld, 1e-3);
       float cone = smoothstep(0.82, 0.96, dot(Lv, uLampDir));
       float lamp = uLamp * cone / (1.0 + ld * ld * 0.0035) * (0.35 + 0.65 * abs(dot(normalize(vN), Lv)));
+      for (int k = 0; k < 4; k++) {          // rivals' headlamps light the dark too
+        if (uRL[k] <= 0.0) continue;
+        vec3 Lr = vW - uRLPos[k]; float lr = length(Lr); Lr /= max(lr, 1e-3);
+        lamp += uRL[k] * smoothstep(0.80, 0.95, dot(Lr, uRLDir[k])) / (1.0 + lr * lr * 0.006) * (0.35 + 0.65 * abs(dot(normalize(vN), Lr)));
+      }
       c += tx * lamp * 1.7 + vec3(lamp * 0.05);
       c *= vDim;
       if (vMirror > 0.5) {                     // mirror cube: reflect the live tunnel around it
@@ -264,6 +277,15 @@ function makePlan(seed) {
     ev.push({ t, type: 'obs', arcs, spin, kind, safe: g });
     last = t; prevGap = g;
   }
+  // beacon buoys: blue every ~25 s, one rare gold; placed off the safe line next to an obstacle
+  const obsEv = ev.filter(e => e.type === 'obs');
+  let lastB = 8; const goldT = songDur * (0.4 + rnd() * 0.3); let goldDone = false;
+  for (const o of obsEv) {
+    const isGold = !goldDone && o.t > goldT;
+    if (!isGold && o.t - lastB < 22) continue;
+    lastB = o.t; if (isGold) goldDone = true;
+    ev.push({ t: o.t + 0.35, type: 'beacon', gold: isGold, a: wrap(o.safe + (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.5)) });
+  }
   // pit stops: every ~35-55 s, in the calmest stretch available; clear obstacles and pickups out of them
   const PIT_DUR = 3.2; let lastPit = 0; const pitsT = [];
   for (let t = 26; t < songDur - 10; t += 0.5) {
@@ -283,20 +305,21 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, shots: [], pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
-  pits.length = 0; beams.length = 0;
+  pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
   for (let i = I_OBS; i < N_ALL; i++) if (i < I_SHIP || i >= I_TRAIL) hide(i);
   trailHead = 0; debHead = 0; debris.length = 0; planIdx = 0;
 }
-const obstacles = [], pickups = [], debris = [], pits = [], beams = [];
+const obstacles = [], pickups = [], debris = [], pits = [], beams = [], beacons = [], rivals = [];
 let obsFree = [], trailHead = 0, debHead = 0;
 const trail = Array.from({ length: TRAIL_MAX }, () => ({ p: [0, 0, -9999], t: -9 }));
 
 function spawn(ev, now) {
   const s = st.s + st.v * (ev.t - now);
   if (s > FINISH - 6) return;
+  if (ev.type === 'beacon') { beacons.push({ s, a: ev.a, gold: ev.gold, alive: true }); return; }
   if (ev.type === 'pit') { pits.push({ s0: s, s1: s + st.v * ev.dur * 1.05, a: ev.a }); return; }
   if (ev.type === 'pk') {
     const slot = pickups.length < PK_MAX ? pickups.length : -1; if (slot < 0) return;
@@ -310,7 +333,7 @@ function spawn(ev, now) {
     for (let j = 0; j < n; j++) {
       if (!obsFree.length) break;
       const off = -hw + (j + 0.5) * (2 * hw / n);
-      cubes.push({ i: obsFree.pop(), off, c, r, spin: [Math.random() * 6 - 3, Math.random() * 6 - 3], fly: Math.random() });
+      cubes.push({ i: obsFree.pop(), off, c, r, hwc: hw / n, alive: true, spin: [Math.random() * 6 - 3, Math.random() * 6 - 3], fly: Math.random() });
     }
   }
   obstacles.push({ s, safe: ev.safe, arcs: ev.arcs.map(x => [...x]), spin: ev.spin, born: now, cubes, smashed: -1, passed: false });
@@ -318,10 +341,10 @@ function spawn(ev, now) {
 
 // ------------------------------------------------------------------ input (keyboard + any gamepad, with a press-each-button setup)
 // a binding is {b: buttonIndex} or {a: axisIndex, v: valueWhenPressed}; works for D-pads reported as hats or POV axes
-const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR', 'lights'];
+const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR', 'lights', 'fire'];
 const ACTION_NAMES = { start: 'START', up: 'D-pad UP', down: 'D-pad DOWN', left: 'D-pad LEFT', right: 'D-pad RIGHT',
-  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'TURBO PITCH LEFT (L1)', dashR: 'TURBO PITCH RIGHT (R1)', lights: 'HEADLIGHTS (Y)' };
-const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 }, lights: { b: 3 } };
+  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'TURBO PITCH LEFT (L1)', dashR: 'TURBO PITCH RIGHT (R1)', lights: 'HEADLIGHTS (Y)', fire: 'FIRE PHASERS (X)' };
+const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 }, lights: { b: 3 }, fire: { b: 2 } };
 let BIND = null;
 try { BIND = JSON.parse(localStorage.getItem('ctr_bind') || 'null'); } catch (e) {}
 const keys = new Set(); const pressed = new Set();
@@ -380,7 +403,7 @@ function readInput() {
     up: pressed.has('ArrowUp') || e.up, down: pressed.has('ArrowDown') || e.down,
     left: pressed.has('ArrowLeft') || e.left, right: pressed.has('ArrowRight') || e.right,
     ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
-    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights,
+    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire,
     dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
   };
@@ -393,6 +416,154 @@ function adjustWall(inp) {
   WALL = clamp(Math.round((WALL + (inp.dimUp ? 0.1 : -0.1)) * 10) / 10, 0.1, 1.2);
   mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL);
   $('msg').textContent = `wall brightness ${Math.round(WALL * 100)}%`;
+}
+
+// ------------------------------------------------------------------ obstacle blocking (cube-accurate) + scoring popups
+function obsBlocks(o, a, tl) {     // does any surviving cube in the ship's band cover angle a?
+  for (const c of o.cubes) {
+    if (!c.alive || c.r < SHIP_R - 0.9 || c.r > SHIP_R + 0.9) continue;
+    if (Math.abs(wrap(a - (c.c + o.spin * tl + c.off))) < c.hwc + SHIP_HALF) return true;
+  }
+  return false;
+}
+const popEls = [...Array(14)].map(() => { const d = document.createElement('div');
+  d.style.cssText = 'position:fixed;pointer-events:none;font:bold 17px DejaVu Sans Mono,monospace;color:#ffe08a;text-shadow:0 0 8px #000;opacity:0;white-space:nowrap';
+  document.body.appendChild(d); return d; });
+const pops = []; let popHead = 0;
+function addPts(n, label, at) {
+  st.score += n;
+  const el = popEls[popHead]; popHead = (popHead + 1) % popEls.length;
+  pops.push({ el, t0: perfNow(), at: at || null, txt: `+${Math.round(n)} ${label}` });
+  if (pops.length > popEls.length) pops.shift();
+}
+function drawPops() {
+  const now = perfNow();
+  for (const p of pops) {
+    const u = (now - p.t0) / 0.9;
+    if (u >= 1) { p.el.style.opacity = 0; continue; }
+    let x = innerWidth / 2, y = innerHeight * 0.62;
+    if (p.at) { const v = new THREE.Vector3(...p.at).project(camera); if (v.z < 1) { x = (v.x + 1) / 2 * innerWidth; y = (1 - v.y) / 2 * innerHeight; } }
+    p.el.textContent = p.txt; p.el.style.opacity = 1 - u; p.el.style.left = (x - 40) + 'px'; p.el.style.top = (y - 40 * u) + 'px';
+  }
+}
+
+// ------------------------------------------------------------------ rivals: 3 contenders, 9 stragglers (some of them deliberate blockers)
+const CONTENDER_GLOW = [[1.4, 0.4, 1.2], [0.4, 1.3, 1.4], [1.5, 1.1, 0.3]];
+function resetRivals() {
+  rivals.length = 0;
+  for (let i = 0; i < RIV_N; i++) {
+    const contender = i < 3, kind = contender ? 'contender' : (i % 3 === 0 ? 'blocker' : 'straggler');
+    rivals.push({ i, kind, s: contender ? 40 + i * 9 : 6 + Math.random() * 70, a: -Math.PI / 2 + (Math.random() - 0.5) * 2.4, w: 0, v: 22,
+      skill: contender ? 0.88 + 0.04 * i : 0.35 + Math.random() * 0.3, pace: contender ? 1.17 + 0.04 * i : 0.72 + Math.random() * 0.16,
+      att: Array(RCN).fill(true), braking: 0, wob: Math.random() * 6, hitT: -9, lastS: 0 });
+    for (let k = 0; k < RCN; k++) aTile[I_RIV + i * RCN + k] = Math.floor(Math.random() * ATLAS.tiles / 6);
+  }
+  tileAttr.needsUpdate = true;
+}
+function rivalStep(r, now, dt, vBase) {
+  const s0 = r.s;
+  // aim: the safe line of the next obstacle (sloppier and later for stragglers)
+  const o = obstacles.filter(o => o.s > r.s && o.s - r.s < 30 + 50 * r.skill).sort((a, b) => a.s - b.s)[0];
+  let tgt = r.a + Math.sin(now * 0.7 + r.wob) * 0.4 * (1 - r.skill);
+  if (o) tgt = o.safe + o.spin * (now - o.born + (o.s - r.s) / Math.max(10, r.v)) + (1 - r.skill) * Math.sin(r.wob + now) * 0.9;
+  // blockers drift into the player's line when the player is close behind them
+  if (r.kind === 'blocker' && st.s < r.s && r.s - st.s < 28 && !o) tgt = st.a + Math.sin(now * 2 + r.wob) * 0.15;
+  const om = 2.6 * (0.6 + 0.5 * r.skill);
+  r.w += (clamp(wrap(tgt - r.a) * 3, -1, 1) * om - r.w) * Math.min(1, dt * 8);
+  r.a = wrap(r.a + r.w * dt);
+  // speed: contenders are rubber-banded to keep the race close; stragglers just plod
+  let tv = vBase * r.pace * (0.6 + 0.4 * r.att.filter(Boolean).length / RCN);
+  if (r.kind === 'contender') {
+    const gap = r.s - st.s;
+    tv *= gap > 160 ? 0.92 : gap < -40 ? 1.32 : gap < 0 ? 1.12 : 1;
+    if (Math.sin(now * 0.31 + r.wob) > 0.92) tv *= 1.4;      // occasional burns
+  }
+  const braking = o && o.s - r.s < 14 && obsBlocks(o, r.a, now - o.born) ? 1 : 0;
+  if (braking) tv *= 0.7;
+  r.braking = braking || tv < r.v - 2 ? 1 : Math.max(0, r.braking - dt * 3);
+  r.v += (tv - r.v) * Math.min(1, dt * 1.6);
+  r.s += r.v * dt;
+  if (r.s > FINISH + 40) r.s = FINISH + 40;
+  // rivals hit obstacles too (stragglers more often)
+  for (const ob of obstacles) if (s0 < ob.s && r.s >= ob.s && obsBlocks(ob, r.a, now - ob.born)) { rivalHurt(r, 2, now); r.v *= 0.6; }
+}
+function rivalHurt(r, n, now) {
+  r.hitT = now;
+  const F = frame(r.s), R = radial(F, r.a), X = cross(F.T, R);
+  for (let k = RCN - 1; k >= 0 && n > 0; k--) {
+    const kk = [9, 8, 7, 6, 10, 5, 4, 3][RCN - 1 - k] ?? k;
+    if (kk >= RCN || !r.att[kk] || kk === 0) continue;
+    r.att[kk] = false; n--;
+    const [lx, ly, lz] = RIVAL_CELLS[kk];
+    shed(add(add(add(F.C, mul(R, SHIP_R)), mul(X, lx)), add(mul(F.T, ly), mul(R, -lz))), aTile[I_RIV + r.i * RCN + kk],
+         add(mul(norm(add(X, mul(R, -1))), 4 + Math.random() * 4), mul(F.T, -4)), 0.38);
+  }
+  if (r.att.filter(Boolean).length < 4) r.att.fill(true);     // a wrecked rival limps back together (keeps the field full)
+}
+function drawRivals(now, dark) {
+  const lamps = [];
+  for (const r of rivals) {
+    const base = I_RIV + r.i * RCN, ahead = r.s - st.s;
+    if (ahead < -25 || ahead > 135 || r.s > FINISH + 1) { for (let k = 0; k < RCN; k++) hide(base + k); continue; }
+    const F = frame(r.s), R = radial(F, r.a), bank = clamp(-r.w * 0.12, -0.6, 0.6);
+    const X0 = cross(F.T, R), Z0 = mul(R, -1);
+    const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
+    const P = add(F.C, mul(R, SHIP_R));
+    const glow = r.kind === 'contender' ? CONTENDER_GLOW[r.i] : [0.9, 0.9, 0.95];
+    const flick = now - r.hitT < 0.4 && Math.floor(now * 20) % 2;
+    RIVAL_CELLS.forEach(([lx, ly, lz], k) => {
+      const idx = base + k;
+      if (!r.att[k]) { hide(idx); return; }
+      put(idx, add(add(add(P, mul(X, lx)), mul(F.T, ly)), mul(Z, lz)), X, F.T, Z, 0.4);
+      if (k >= RCN - 2) { aTint.set([1.7, 0.12, 0.1], idx * 3); aGlow[idx] = 0.35 + 1.4 * r.braking; }          // brake lights
+      else if (k === 0 && dark > 0.05) { aTint.set([1.5, 1.5, 1.4], idx * 3); aGlow[idx] = 2.0; }               // headlamp
+      else { aTint.set(glow, idx * 3); aGlow[idx] = flick ? 0.1 : (r.kind === 'contender' ? 0.75 : 0.35); }
+    });
+    if (dark > 0.05 && ahead > 0) lamps.push({ d: ahead, pos: add(P, mul(F.T, 1.2)), dir: norm(sub(tubePoint(frame(r.s + 14), r.a, RAD - 1.9), P)) });
+  }
+  lamps.sort((a, b) => a.d - b.d);
+  for (let k = 0; k < 4; k++) {
+    const L = lamps[k];
+    mat.uniforms.uRL.value[k] = L ? 1.6 * dark : 0;
+    if (L) { mat.uniforms.uRLPos.value[k].set(...L.pos); mat.uniforms.uRLDir.value[k].set(...L.dir); }
+  }
+}
+
+// ------------------------------------------------------------------ phasers: one shot per gun in the air (single / double / triple)
+const GUNS = { 1: [0], 2: [-0.3, 0.3], 3: [0, -0.3, 0.3] };
+function firePhasers(now) {
+  const guns = GUNS[st.phaser];
+  guns.forEach((da, g) => {
+    if (st.shots.some(sh => sh.g === g)) return;          // that gun's shot is still out there
+    st.shots.push({ g, s: st.s + 1.6, a: wrap(st.a + da), t0: now });
+  });
+}
+function stepShots(now, dt) {
+  for (const sh of st.shots) {
+    const s0 = sh.s; sh.s += (st.v + 120) * dt;
+    if (sh.s - st.s > 150 || sh.s > FINISH) { sh.dead = true; continue; }
+    // obstacle cubes: knock out the cube under the shot in every layer it crosses
+    for (const o of obstacles) {
+      if (!(s0 < o.s + 0.6 && sh.s >= o.s - 0.6) || o.smashed >= 0) continue;
+      const tl = now - o.born; let n = 0;
+      for (const c of o.cubes) {
+        if (!c.alive) continue;
+        if (Math.abs(wrap(sh.a - (c.c + o.spin * tl + c.off))) < c.hwc + 0.05) {
+          c.alive = false; c.blownAt = now; n++;
+          const F = frame(o.s), Rr = radial(F, c.c + o.spin * tl + c.off);
+          shed(add(F.C, mul(Rr, c.r)), aTile[c.i], add(mul(F.T, 10 + Math.random() * 10), mul(Rr, 3 - Math.random() * 6)), 0.5);
+          hide(c.i);
+        }
+      }
+      if (n) { sh.dead = true; addPts(25 * n, 'BLAST', tubePoint(frame(o.s), sh.a, SHIP_R)); break; }
+    }
+    if (sh.dead) continue;
+    for (const r of rivals) {
+      if (!(s0 < r.s + 0.8 && sh.s >= r.s - 0.8)) continue;
+      if (Math.abs(wrap(sh.a - r.a)) < 0.24) { sh.dead = true; rivalHurt(r, 2, now); r.v *= 0.8; addPts(250, 'HIT', tubePoint(frame(r.s), r.a, SHIP_R)); break; }
+    }
+  }
+  st.shots = st.shots.filter(sh => !sh.dead);
 }
 
 // ------------------------------------------------------------------ physics step
@@ -433,23 +604,49 @@ function step(inp, now, dt) {
   st.camA += camErr * Math.min(1, dt * camK);
   st.inv = Math.max(0, st.inv - dt); st.shake *= Math.exp(-dt * 7); st.flash *= Math.exp(-dt * 6);
   st.comboT += dt; if (st.comboT > 4 && st.combo > 1) { st.combo = 1; }
-  st.score += st.v * dt * 0.5;
+  st.score += st.v * dt * 0.25;
+  if (inp.fire && !inp._fireUsed && !st.dead) { firePhasers(now); inp._fireUsed = true; }
+  stepShots(now, dt);
+  for (const r of rivals) rivalStep(r, now, dt, vBase);
+  st.bumpT = Math.max(0, st.bumpT - dt);
+  for (const r of rivals) {                                  // bumping a rival costs both of you cubes
+    if (Math.abs(r.s - st.s) > 1.7 || st.dead) continue;
+    const da = wrap(st.a - r.a);
+    if (Math.abs(da) < 0.36 && st.bumpT === 0) {
+      st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now);
+      st.a = wrap(st.a + Math.sign(da || 1) * 0.25); r.a = wrap(r.a - Math.sign(da || 1) * 0.25);
+      const vv = (st.v + r.v) / 2; st.v = vv * 0.92; r.v = vv;
+      if (st.phaser === 3) st.phaser = 2;
+    } else if (Math.abs(da) < 0.6 && Math.abs(r.s - st.s) < 0.9 && !r.nearT) { r.nearT = now; addPts(75, 'CLOSE', tubePoint(frame(r.s), r.a, SHIP_R)); }
+    if (r.nearT && now - r.nearT > 5) r.nearT = 0;
+  }
+  for (const b of beacons) {
+    if (!b.alive || !(s0 < b.s && st.s >= b.s)) continue;
+    b.alive = false;
+    if (Math.abs(wrap(st.a - b.a)) < 0.4) {
+      st.phaser = b.gold ? 3 : Math.max(st.phaser, 2);
+      addPts(b.gold ? 1500 : 500, b.gold ? 'TRIPLE PHASERS!' : 'DOUBLE PHASERS', tubePoint(frame(b.s), b.a, SHIP_R));
+    }
+  }
+  if (st.boosting) { st.burnPts = (st.burnPts || 0) + dt * 40 * st.burnPow; if (st.burnPts >= 40) { addPts(40, 'BURN'); st.burnPts = 0; } }
+  st.pos = 1 + rivals.filter(r => r.s > st.s).length;
+  if (st.phaser === 2 && SHIP_CELLS.some(([x], j) => Math.abs(x) > 1.2 && !st.att[j])) st.phaser = 1;
   // obstacles crossed this step
   for (const o of obstacles) {
     if (o.passed || !(s0 < o.s && st.s >= o.s)) continue;
     o.passed = true;
     const tl = now - o.born;
-    let hit = false;
-    for (const [c, hw] of o.arcs) if (Math.abs(wrap(st.a - (c + o.spin * tl))) < hw + SHIP_HALF) hit = true;
+    const hit = obsBlocks(o, st.a, tl);
     if (hit && st.inv === 0 && !st.dead) {
       st.energy -= 22; st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
       o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8);
-    } else if (!hit) { st.score += 50 * st.combo; }
+      if (st.phaser === 3) st.phaser = 2;
+    } else if (!hit) { addPts(50 * st.combo, 'DODGE'); }
   }
   for (const p of pickups) {
     if (!p.alive || !(s0 < p.s && st.s >= p.s)) continue;
     if (Math.abs(wrap(st.a - p.a)) < 0.34) {
-      p.alive = false; st.pickups++; st.score += 100 * st.combo; st.combo = Math.min(16, st.combo + 1); st.comboT = 0;
+      p.alive = false; st.pickups++; addPts(100 * st.combo, 'CUBE', tubePoint(frame(p.s), p.a, SHIP_R)); st.combo = Math.min(16, st.combo + 1); st.comboT = 0;
       st.energy = clamp(st.energy + 4, 0, 100); showCombo();
     } else p.alive = false;
   }
@@ -511,6 +708,7 @@ function draw(now, dt) {
     const asm = clamp((90 - ahead) / 38);
     const sm = o.smashed >= 0 ? now - o.smashed : -1;
     for (const c of o.cubes) {
+      if (!c.alive) { hide(c.i); continue; }
       const ang = c.c + o.spin * tl + c.off;
       const e = clamp(asm * 1.3 - c.fly * 0.3); const ee = e * e * (3 - 2 * e);
       const r = lerp(RAD + 0.2, c.r, ee);
@@ -526,6 +724,27 @@ function draw(now, dt) {
     if (ahead < -12 || (sm > 0.8)) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else keep.push(o);
   }
   obstacles.length = 0; obstacles.push(...keep);
+  // ---- phaser shots: bright streaks
+  for (let j = 0; j < SHOT_MAX; j++) {
+    const sh = st.shots[j];
+    if (!sh) { hide(I_SHOT + j); continue; }
+    const F = frame(sh.s), R = radial(F, sh.a);
+    put(I_SHOT + j, add(F.C, mul(R, SHIP_R)), cross(F.T, R), F.T, mul(R, -1), 0.34);
+    aGlow[I_SHOT + j] = 2.2;
+  }
+  // ---- beacon buoys: base, mast, pulsing light (blue = double phasers, gold = triple)
+  for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
+  for (let j = 0; j < BEACON_MAX / 3; j++) {
+    const b = beacons[j];
+    for (let q = 0; q < 3; q++) {
+      const idx = I_BCN + j * 3 + q;
+      if (!b || !b.alive || b.s - st.s > 125) { hide(idx); continue; }
+      const F = frame(b.s), R = radial(F, b.a), bob = 0.15 * Math.sin(now * 4 + j);
+      put(idx, add(F.C, mul(R, RAD - 0.5 - q * 0.62 - bob)), cross(F.T, R), F.T, mul(R, -1), q === 2 ? 0.55 : 0.45);
+      aTint.set(b.gold ? [1.8, 1.35, 0.3] : [0.45, 0.8, 1.8], idx * 3);
+      aGlow[idx] = q === 2 ? 1.2 + 0.9 * Math.abs(Math.sin(now * 6)) : 0.6;
+    }
+  }
   // ---- pickups
   for (let j = 0; j < PK_MAX; j++) hide(I_PK + j);
   const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX);
@@ -681,6 +900,7 @@ function draw(now, dt) {
   if (state === 'play') for (const [a, b] of darkZones) dark = Math.max(dark, clamp((now - a) / 1.2) * clamp((b - now) / 1.2));
   st.dark = dark;
   mat.uniforms.uDark.value = dark;
+  drawRivals(now, dark);
   st.lampLvl = lerp(st.lampLvl || 0, st.lights && !st.dead ? 1 : 0, Math.min(1, dt * 14));
   const lampOn = st.lampLvl * (dmg > 0.5 && Math.random() < (dmg - 0.5) * 0.4 ? 0.3 : 1);
   const nose = add(shipP, mul(Fs.T, 1.9)), Fa = frame(st.s + 16);
@@ -830,7 +1050,7 @@ function finish(complete, why) {
     if (complete) {
       const t = st.finishT, prev = +(localStorage.getItem(bestKey()) || 0), rec = !prev || t < prev;
       if (rec) localStorage.setItem(bestKey(), t);
-      $('msg').innerHTML = `FINISH — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · ${st.hits} hits` + tail;
+      $('msg').innerHTML = `FINISH ${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · ${st.hits} hits` + tail;
       if (lbQualifies(t)) startEntry(t); else showBoard();
     } else $('msg').innerHTML = `${why || 'OUT OF ENERGY'} — did not finish (${Math.round(st.s)} / ${FINISH} m)` + tail;
     return;
@@ -896,6 +1116,7 @@ function loop() {
     inp.steer = qs.get('test') === 'right' ? 1 : clamp(wrap(tgt - st.a) * 3, -1, 1);
     inp.boost = Math.sin(now * 0.7) > 0.6;
     if ((st.dark > 0.2) !== st.lights) inp.lights = true;
+    if (Math.floor(now * 4) % 2) inp.fire = true;
   }
   while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
   acc += dt;
@@ -915,6 +1136,9 @@ function loop() {
   if (st.brokeAt != null && now - st.brokeAt > 2.4 && state === 'play') finish(true);
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
+  $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
+  $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS'][st.phaser];
+  drawPops();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
   else { $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
   $('fps').textContent = `${fpsShow} fps`;
