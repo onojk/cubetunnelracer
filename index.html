@@ -15,6 +15,8 @@
   #energy > div { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3d6e, #ffc23d, #3dffd2); transition: width .08s; }
   #turbo { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: 420px; height: 7px; border: 1px solid #ffffff44; border-radius: 4px; overflow: hidden; background: #0008; }
   #turbo > div { height: 100%; width: 50%; }
+  #plasma { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); width: 300px; height: 5px; border: 1px solid #ff6a5a55; border-radius: 3px; overflow: hidden; background: #0008; }
+  #plasma > div { height: 100%; width: 100%; }
   #turbo::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #ffffff99; }
   #speedo { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); font-size: 14px; opacity: .85; text-shadow: 0 0 6px #000; }
   #combo { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); font-size: 26px; font-weight: bold; opacity: 0; transition: opacity .2s; text-shadow: 0 0 12px #3dffd2; }
@@ -40,6 +42,7 @@
   <div id="speedo"></div>
   <div id="energy"><div></div></div>
   <div id="turbo"><div></div></div>
+  <div id="plasma"><div></div></div>
 </div>
 <div id="flash"></div>
 <div id="menu">
@@ -51,7 +54,7 @@
   <div id="msg"></div>
   <div id="help">
     song: D-pad or left stick Up / Down (hold to scroll) &nbsp;·&nbsp; album: L1 / R1 &nbsp;·&nbsp; random: Y / R &nbsp;·&nbsp; mode: Left / Right &nbsp;·&nbsp; start: START / A / Enter &nbsp;·&nbsp; C = controller setup &nbsp;·&nbsp; - / = wall brightness &nbsp;·&nbsp; M = mirrors<br>
-    steer: Left / Right &nbsp;·&nbsp; turbo afterburner: Space / A &nbsp;·&nbsp; brake: Shift / B &nbsp;·&nbsp; fire: F or X &nbsp;·&nbsp; turbo pitch: Q / E or L1 / R1 &nbsp;·&nbsp; headlights: L or Y &nbsp;·&nbsp; change song mid-race: L2 / R2 or [ / ] &nbsp;·&nbsp; pause: Esc / START
+    steer: Left / Right &nbsp;·&nbsp; turbo afterburner: Space / A &nbsp;·&nbsp; brake: Shift / B &nbsp;·&nbsp; blasters: hold F or X (red bar = plasma) &nbsp;·&nbsp; turbo pitch: Q / E or L1 / R1 &nbsp;·&nbsp; headlights: L or Y &nbsp;·&nbsp; change song mid-race: L2 / R2 or [ / ] &nbsp;·&nbsp; pause: Esc / START
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>

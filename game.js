@@ -60,8 +60,8 @@ const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CE
 // rival ships: a smaller delta of art cubes; the last two cells are brake lights, the first is the headlamp nose
 const RC = 0.42, RIVAL_CELLS = [[0, 2 * RC, 0], [0, RC, 0], [0, 0, 0], [0, -RC, 0], [RC, 0, 0], [-RC, 0, 0], [RC, -RC, 0], [-RC, -RC, 0],
   [2 * RC, -RC, 0], [-2 * RC, -RC, 0], [0, -RC, RC], [RC, -1.7 * RC, 0], [-RC, -1.7 * RC, 0]];
-const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 8, BEACON_MAX = 8 * 3;
-const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX, N_ALL = I_BCN + BEACON_MAX;
+const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, BEACON_MAX = 8 * 3;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX * 2, N_ALL = I_BCN + BEACON_MAX;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
@@ -81,7 +81,7 @@ setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
 setTint(I_PIT, I_BEAM, [0.35, 1.0, 0.55]);      // pit runway: green
 setTint(I_BEAM, I_FIN, [0.5, 1.0, 1.0]);      // repair beams: cyan
 setTint(I_FIN, I_RIV, [1.2, 1.2, 1.2]);        // finish line
-setTint(I_SHOT, I_BCN, [0.7, 1.3, 1.6]);        // phaser shots
+for (let j = 0; j < SHOT_MAX; j++) { setTint(I_SHOT + 2 * j, I_SHOT + 2 * j + 1, [3.2, 0.12, 0.08]); setTint(I_SHOT + 2 * j + 1, I_SHOT + 2 * j + 2, [2.3, 1.9, 1.7]); }   // blaster bolts: red sheath, white-hot core
 setTint(I_BCN, N_ALL, [0.5, 0.8, 1.6]);         // beacons
 const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aTile', tileAttr);
@@ -163,6 +163,11 @@ mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 scene.add(mesh);
 const M = mesh.instanceMatrix.array;
 
+function putBolt(i, p, X, Y, Z, w, len) {   // a cube stretched along Y: thin and long, like a blaster bolt
+  put(i, p, X, Y, Z, 1); const o = i * 16;
+  for (const k of [0, 1, 2, 8, 9, 10]) M[o + k] *= w;
+  for (const k of [4, 5, 6]) M[o + k] *= len;
+}
 function put(i, p, X, Y, Z, s) {        // basis columns X,Y,Z (unit), uniform scale s
   const o = i * 16;
   M[o] = X[0] * s; M[o + 1] = X[1] * s; M[o + 2] = X[2] * s; M[o + 3] = 0;
@@ -322,7 +327,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, shots: [], pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -435,7 +440,7 @@ function readInput() {
     up: pressed.has('ArrowUp') || e.up || syEdge === -1, down: pressed.has('ArrowDown') || e.down || syEdge === 1,
     left: pressed.has('ArrowLeft') || e.left, right: pressed.has('ArrowRight') || e.right,
     ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
-    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire,
+    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire, fireHeld: keys.has('KeyF') || keys.has('KeyJ') || !!h.fire,
     dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
     upHeld: keys.has('ArrowUp') || !!h.up || sy === -1, downHeld: keys.has('ArrowDown') || !!h.down || sy === 1,
@@ -572,17 +577,27 @@ function drawRivals(now, dark) {
 
 // ------------------------------------------------------------------ phasers: one shot per gun in the air (single / double / triple)
 const GUNS = { 1: [0], 2: [-0.3, 0.3], 3: [0, -0.3, 0.3] };
+// blasters: hold fire for rapid bolts (12 volleys a second). Every volley drains the plasma magazine; it refills fast once
+// you ease off the trigger, but run it dry and the guns lock until it's back to 35%.
+const FIRE_RATE = 12, PLASMA_COST = 1.4, PLASMA_REFILL = 30, PLASMA_DELAY = 0.3;
 function firePhasers(now) {
   const guns = GUNS[st.phaser];
-  guns.forEach((da, g) => {
-    if (st.shots.some(sh => sh.g === g)) return;          // that gun's shot is still out there
-    st.shots.push({ g, s: st.s + 1.6, a: wrap(st.a + da), t0: now });
-  });
+  guns.forEach((da, g) => { if (st.shots.length < SHOT_MAX) st.shots.push({ g, s: st.s + 1.6, a: wrap(st.a + da), t0: now }); });
+}
+function stepGuns(inp, now, dt) {
+  st.gunCd -= dt;
+  if (now - st.lastShot > PLASMA_DELAY) st.plasma = Math.min(100, st.plasma + PLASMA_REFILL * dt);
+  if (st.gunLock && st.plasma >= 35) st.gunLock = false;
+  if ((inp.fire || inp.fireHeld) && !st.dead && !st.gunLock && st.gunCd <= 0) {
+    firePhasers(now); st.gunCd = 1 / FIRE_RATE; st.lastShot = now;
+    st.plasma -= PLASMA_COST * (1 + 0.25 * (GUNS[st.phaser].length - 1));
+    if (st.plasma <= 0) { st.plasma = 0; st.gunLock = true; }
+  }
 }
 function stepShots(now, dt) {
   for (const sh of st.shots) {
-    const s0 = sh.s; sh.s += (st.v + 120) * dt;
-    if (sh.s - st.s > 150 || sh.s > FINISH) { sh.dead = true; continue; }
+    const s0 = sh.s; sh.s += (st.v + 170) * dt;
+    if (sh.s - st.s > 180 || sh.s > FINISH) { sh.dead = true; continue; }
     // obstacle cubes: knock out the cube under the shot in every layer it crosses
     for (const o of obstacles) {
       if (!(s0 < o.s + 0.6 && sh.s >= o.s - 0.6) || o.smashed >= 0) continue;
@@ -646,7 +661,7 @@ function step(inp, now, dt) {
   st.inv = Math.max(0, st.inv - dt); st.shake *= Math.exp(-dt * 7); st.flash *= Math.exp(-dt * 6);
   st.comboT += dt; if (st.comboT > 4 && st.combo > 1) { st.combo = 1; }
   st.score += st.v * dt * 0.25;
-  if (inp.fire && !inp._fireUsed && !st.dead) { firePhasers(now); inp._fireUsed = true; }
+  stepGuns(inp, now, dt);
   stepShots(now, dt);
   for (const r of rivals) rivalStep(r, now, dt, vBase);
   st.bumpT = Math.max(0, st.bumpT - dt);
@@ -807,10 +822,12 @@ function draw(now, dt) {
   // ---- phaser shots: bright streaks
   for (let j = 0; j < SHOT_MAX; j++) {
     const sh = st.shots[j];
-    if (!sh) { hide(I_SHOT + j); continue; }
-    const F = frame(sh.s), R = radial(F, sh.a);
-    put(I_SHOT + j, add(F.C, mul(R, SHIP_R)), cross(F.T, R), F.T, mul(R, -1), 0.34);
-    aGlow[I_SHOT + j] = 2.2;
+    if (!sh) { hide(I_SHOT + 2 * j); hide(I_SHOT + 2 * j + 1); continue; }
+    const len = 3.6, F = frame(sh.s - len * 0.5), R = radial(F, sh.a), X = cross(F.T, R), Z = mul(R, -1), P = add(F.C, mul(R, SHIP_R));
+    const flick = 0.9 + 0.1 * Math.sin(now * 90 + j);
+    putBolt(I_SHOT + 2 * j, P, X, F.T, Z, 0.34 * flick, len);          // red glow sheath
+    putBolt(I_SHOT + 2 * j + 1, P, X, F.T, Z, 0.09, len * 0.8);        // white-hot core
+    aGlow[I_SHOT + 2 * j] = 1.5; aGlow[I_SHOT + 2 * j + 1] = 2.6;
   }
   // ---- beacon buoys: base, mast, pulsing light (blue = double phasers, gold = triple)
   if (!TICKED) for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
@@ -1300,6 +1317,8 @@ function frameBody() {
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
+  $('plasma').firstElementChild.style.width = st.plasma + '%';
+  $('plasma').firstElementChild.style.background = st.gunLock ? '#5a1a1a' : 'linear-gradient(90deg, #ff3a2a, #ffd0c0)';
   $('turbo').firstElementChild.style.width = (st.turbo / 2) + '%';
   $('turbo').firstElementChild.style.background = st.turboLock ? '#7a3a1a'
     : st.turbo > 100 ? `linear-gradient(90deg, #ff7a1a 0%, #ffe08a ${100 / (st.turbo / 100)}%, #7ad8ff ${100 / (st.turbo / 100)}%, #e8f6ff 100%)` : 'linear-gradient(90deg, #ff7a1a, #ffe08a)';
@@ -1311,10 +1330,10 @@ function frameBody() {
 // ------------------------------------------------------------------ replays
 let recChecks = [], filmDesync = []; window.filmDesync = filmDesync;
 let simT = 0, tickN = 0, recLog = [], recRun = null, recSeed = 0, REPLAY = null, filmRun = 0, filmIdx = 0;
-const BITS = ['boost', 'brake', 'dashL', 'dashR', 'lights', 'fire'];
+const BITS = ['boost', 'brake', 'dashL', 'dashR', 'lights', 'fire', 'fireHeld'];
 function recInput(inp, first) {      // edges (dash, lights, fire) only on the first tick of a frame
   const steer = Math.round(inp.steer * 1000) / 1000;
-  let bits = 0; BITS.forEach((k, i) => { if (inp[k] && (first || i < 2)) bits |= 1 << i; });
+  let bits = 0; BITS.forEach((k, i) => { if (inp[k] && (first || i < 2 || k === 'fireHeld')) bits |= 1 << i; });
   if (recRun && recRun[1] === steer && recRun[2] === bits) recRun[0]++; else { recRun = [1, steer, bits]; recLog.push(recRun); }
   return unpackInput(steer, bits);
 }
