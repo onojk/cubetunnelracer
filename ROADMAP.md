@@ -2,10 +2,13 @@
 
 ## Next up
 1. **Rival ships, F-Zero style** — a field of other art-cube ships. Only **3 are serious contenders** for 1st place; the rest are stragglers, and some of them are genuinely annoying (weaving, blocking the safe line) so winning takes skill and patience. Collisions with any ship knock blocks off yours. Every rival has **brake lights and headlamps**, which also help light the dark tunnels. Race position shown (1st/2nd/…).
-1b. **Weapons** (with the rivals) — all made of art cubes, collected from special glowing pickups, one held at a time, fired with **X**:
-   - Offensive: **cube shot** (knocks blocks off whoever it hits), **shockwave pulse** (shoves nearby ships off their line), **cube mine** (dropped behind you), **homing swarm** (chases the ship ahead).
-   - Defensive: **orbit shield** (cubes circle you, soak one hit), **mirror shield** (bounces the next shot back), **decoy** (ghost ship that draws homing attacks).
-   - Rivals use them too: the 3 contenders smartly, the stragglers at random (part of why they're annoying).
+1b. **Weapons — classic Space Invaders style**, all made of art cubes:
+   - **Laser cannon (X)**: fires one art cube straight ahead; **only one of your shots on screen at a time** (can't fire again until it hits or leaves) — aim and timing are the skill. Always available, no pickups.
+   - **Bunker shields**: a little bunker of cubes guards your tail and **erodes block by block** as it absorbs hits; pit stops rebuild it.
+   - **Enemy shots** use the three classic bomb types: slow straight **plunger**, side-to-side **zigzag**, fast **rolling** shot (the 3 contenders fire these).
+   - **Mystery ship**: a cube saucer occasionally streaks along the far wall; hit it for a bonus (full turbo, bunker rebuild, or points).
+   - **Straggler packs** move in formation like invader rows, and get faster and twitchier as you pick them off.
+   - Every hit knocks cubes off whatever it strikes.
 2. **Ramps** — launch you airborne over obstacles; you land with a thud (camera shake, sparks).
 3. **Half-pipe levels** — open half-tunnels instead of a full tube:
    - **Wind** that pushes the ship around, and also moves the scenery on the half-pipes.
