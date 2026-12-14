@@ -13,7 +13,7 @@ const up = await new Promise(r => { const s = net.connect(PORT, '127.0.0.1', () 
 const srv = up ? null : spawn('python3', ['serve.py', String(PORT)], { stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 700));
 const W = 1920, H = 1080, FPS = 60, dur = R.endT + 0.05;
-const song = R.song && R.song.path ? path.resolve(DIR, R.song.path) : null;
+const song = R.song && R.song.path ? path.resolve(DIR, decodeURIComponent(R.song.path)) : null;
 const ff = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-'];
 if (song && fs.existsSync(song)) ff.push('-i', song);
 ff.push('-map', '0:v');
