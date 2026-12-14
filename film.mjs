@@ -15,11 +15,21 @@ await new Promise(r => setTimeout(r, 700));
 const W = 1920, H = 1080, FPS = 60, dur = R.endT + 0.05;
 const song = R.song && R.song.path ? path.resolve(DIR, decodeURIComponent(R.song.path)) : null;
 const ff = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-'];
-if (song && fs.existsSync(song)) ff.push('-i', song);
+// soundtrack: the first song from 0, then every mid-race song change starting at its moment on the race clock
+const segs = [{ t: 0, file: song }].concat((R.switches || []).map(w => ({ t: w.segT0, file: path.resolve(DIR, decodeURIComponent(w.path)) })))
+  .filter(g => g.file && fs.existsSync(g.file));
+segs.forEach(g => ff.push('-i', g.file));
 ff.push('-map', '0:v');
-if (song && fs.existsSync(song)) ff.push('-map', '1:a', '-af', `atrim=0:${dur.toFixed(3)},afade=t=out:st=${Math.max(0, dur - 1.5).toFixed(3)}:d=1.5`, '-c:a', 'aac', '-b:a', '256k');
+if (segs.length) {
+  const fc = segs.map((g, k) => {
+    const end = k + 1 < segs.length ? segs[k + 1].t : dur, ms = Math.round(g.t * 1000);
+    return `[${k + 1}:a]aresample=48000,atrim=0:${(end - g.t).toFixed(3)},asetpts=PTS-STARTPTS,adelay=${ms}|${ms}[s${k}]`;
+  });
+  fc.push(`${segs.map((g, k) => `[s${k}]`).join('')}amix=inputs=${segs.length}:normalize=0,atrim=0:${dur.toFixed(3)},afade=t=out:st=${Math.max(0, dur - 1.5).toFixed(3)}:d=1.5[aout]`);
+  ff.push('-filter_complex', fc.join(';'), '-map', '[aout]', '-c:a', 'aac', '-b:a', '256k');
+}
 const vaapi = fs.existsSync('/dev/dri/renderD128');
-if (vaapi) ff.push('-vaapi_device', '/dev/dri/renderD128', '-vf', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-qp', '18');
+if (vaapi) ff.push('-vaapi_device', '/dev/dri/renderD128', '-filter:v', 'format=nv12,hwupload', '-c:v', 'h264_vaapi', '-qp', '18');
 else ff.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p');
 ff.push('-shortest', '-movflags', '+faststart', OUT);
 const enc = spawn('ffmpeg', ff, { stdio: ['pipe', 'inherit', 'inherit'] });

@@ -254,7 +254,7 @@ function bassEnvelope(buf) {   // ~375-1900 Hz band energy per 1/60 s, roughly w
 }
 let bassMax = 1e-3; const fbuf = new Uint8Array(64);
 function liveBass() {
-  if (FILM && filmBass) { const b = filmBass[Math.max(0, Math.min(filmBass.length - 1, Math.round(filmT * 60)))]; bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax); }
+  if (FILM && filmBass) { const b = filmBass[Math.max(0, Math.min(filmBass.length - 1, Math.round((filmT - filmBassT0) * 60)))]; bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax); }
   if (!analyser) return TEST ? 0.5 + 0.5 * Math.sin(perfNow() * 8) : 0;
   analyser.getByteFrequencyData(fbuf);
   let b = 0; for (let i = 1; i < 6; i++) b += fbuf[i];
@@ -358,10 +358,10 @@ function spawn(ev, now) {
 
 // ------------------------------------------------------------------ input (keyboard + any gamepad, with a press-each-button setup)
 // a binding is {b: buttonIndex} or {a: axisIndex, v: valueWhenPressed}; works for D-pads reported as hats or POV axes
-const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR', 'lights', 'fire'];
+const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR', 'lights', 'fire', 'prevSong', 'nextSong'];
 const ACTION_NAMES = { start: 'START', up: 'D-pad UP', down: 'D-pad DOWN', left: 'D-pad LEFT', right: 'D-pad RIGHT',
-  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'TURBO PITCH LEFT (L1)', dashR: 'TURBO PITCH RIGHT (R1)', lights: 'HEADLIGHTS (Y)', fire: 'FIRE PHASERS (X)' };
-const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 }, lights: { b: 3 }, fire: { b: 2 } };
+  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'TURBO PITCH LEFT (L1)', dashR: 'TURBO PITCH RIGHT (R1)', lights: 'HEADLIGHTS (Y)', fire: 'FIRE PHASERS (X)', prevSong: 'PREVIOUS SONG (L2)', nextSong: 'NEXT SONG (R2)' };
+const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 }, lights: { b: 3 }, fire: { b: 2 }, prevSong: { b: 6 }, nextSong: { b: 7 } };
 let BIND = null;
 try { BIND = JSON.parse(localStorage.getItem('ctr_bind') || 'null'); } catch (e) {}
 const keys = new Set(); const pressed = new Set();
@@ -382,7 +382,7 @@ function held(gp, bd) {
   }
   return false;
 }
-const prevAct = {};
+const prevAct = {}; let prevSY = 0;
 let setup = null;               // {step, rest, wait}
 function startSetup() { setup = { step: 0, rest: null, wait: true, bind: {} }; state = 'setup'; $('menu').classList.remove('hidden'); renderSetup(); }
 function renderSetup() {
@@ -414,6 +414,9 @@ function readInput() {
   const h = {}, e = {};
   for (const a of ACTIONS) { h[a] = held(gp, B[a]); e[a] = h[a] && !prevAct[a]; prevAct[a] = h[a]; }
   const ax = gp ? (gp.axes[0] || 0) : 0;
+  const ay = gp ? (gp.axes[1] || 0) : 0;
+  const stickYOk = !BIND || !Object.values(BIND).some(bd => bd.a === 1);
+  const sy = stickYOk ? (ay < -0.55 ? -1 : ay > 0.55 ? 1 : 0) : 0, syEdge = sy !== prevSY ? sy : 0; prevSY = sy;
   const stickOk = !BIND || !Object.values(BIND).some(bd => bd.a === 0);   // don't double-count if the D-pad is axis 0
   const steer = clamp((keys.has('ArrowRight') || keys.has('KeyD') || h.right ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') || h.left ? 1 : 0)
     + (stickOk && Math.abs(ax) > 0.3 ? ax : 0), -1, 1);
@@ -423,13 +426,14 @@ function readInput() {
     brake: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyS') || h.brake,
     dashL: pressed.has('KeyQ') || e.dashL, dashR: pressed.has('KeyE') || e.dashR,
     pause: pressed.has('Escape') || pressed.has('KeyP') || e.start,
-    up: pressed.has('ArrowUp') || e.up, down: pressed.has('ArrowDown') || e.down,
+    up: pressed.has('ArrowUp') || e.up || syEdge === -1, down: pressed.has('ArrowDown') || e.down || syEdge === 1,
     left: pressed.has('ArrowLeft') || e.left, right: pressed.has('ArrowRight') || e.right,
     ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
     rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire,
     dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
-    upHeld: keys.has('ArrowUp') || !!h.up, downHeld: keys.has('ArrowDown') || !!h.down,
+    upHeld: keys.has('ArrowUp') || !!h.up || sy === -1, downHeld: keys.has('ArrowDown') || !!h.down || sy === 1,
+    prevSong: pressed.has('BracketLeft') || e.prevSong, nextSong: pressed.has('BracketRight') || e.nextSong,
     lb: pressed.has('PageUp') || e.dashL, rb: pressed.has('PageDown') || e.dashR, padY: e.lights, padX: e.fire,
   };
   pressed.clear();
@@ -599,7 +603,7 @@ function stepShots(now, dt) {
 
 // ------------------------------------------------------------------ physics step
 function step(inp, now, dt) {
-  const prog = clamp(now / songDur), I = intensityAt(now);
+  const prog = Math.max(progFloor, clamp((now - segT0) / songDur)), I = intensityAt(now - segT0);
   const vBase = 32 + 20 * prog + 14 * I;
   if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; }
   if (st.turbo <= 0) st.turboLock = true;
@@ -979,6 +983,7 @@ function draw(now, dt) {
 // ------------------------------------------------------------------ menu, loading, HUD
 const $ = (id) => document.getElementById(id);
 let darkZones = [];
+let segT0 = 0, songEnd = 0, progFloor = 0, pendingSwitch = null, switching = false, recSwitches = [], filmBassT0 = 0, filmSw = [];
 let menuHold = 0, menuRep = 0;
 let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
 let allSongs = [];
@@ -1009,6 +1014,59 @@ renderMenu();
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const bestKey = () => (mode === 'trial' ? 'ctr_tt_' : 'ctr_best_') + (curSong ? curSong.path || curSong.title : '');
 
+function songHash(song) { let h = 0; for (const ch of song.title + song.album) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; }
+function buildDark(pl, off) {            // dark sections: one every ~30 s, kept clear of pit stops (song-relative plan)
+  const Z = [], pitTs = pl.filter(e => e.type === 'pit').map(e => e.t);
+  for (let t = 16; t < songDur - 14; t += 1) {
+    const last = Z.length ? Z[Z.length - 1][1] : -1e9;
+    if (t - last < 30) continue;
+    if (pitTs.some(p => t > p - 12 && t < p + 6)) continue;
+    Z.push([t, t + 9]);
+  }
+  return Z.map(([a, b]) => [a + off, b + off]);
+}
+async function loadSongData(song) {
+  const buf = await actx.decodeAudioData(await (await fetch(song.path)).arrayBuffer());
+  return { song, buf, res: analyse(buf) };
+}
+let toastEl = null;
+function toast(txt) {
+  if (!toastEl) { toastEl = document.createElement('div'); toastEl.style.cssText = 'position:fixed;left:50%;top:14%;transform:translateX(-50%);font:bold 24px DejaVu Sans,sans-serif;color:#ffe08a;text-shadow:0 0 10px #000,0 0 3px #000;pointer-events:none;transition:opacity .6s;white-space:nowrap'; document.body.appendChild(toastEl); }
+  toastEl.textContent = txt; toastEl.style.opacity = 1; clearTimeout(toastEl._t); toastEl._t = setTimeout(() => { toastEl.style.opacity = 0; }, 2600);
+}
+// change songs mid-race (L2 / R2): the new song starts playing, and from that moment its beats build the track ahead;
+// your score, ship, turbo and the rivals all carry on. The tunnel's shape stays the same so nothing jumps.
+async function switchSong(dir) {
+  if (switching || pendingSwitch || state !== 'play' || TEST || FILM || st.dead || st.brokeAt != null || !songs.length || !actx) return;
+  if (mode !== 'trial' && FINISH < 1e8) return;          // the end wall is already coming
+  switching = true;
+  let i = songs.indexOf(curSong); i = ((i < 0 ? sel : i) + dir + songs.length) % songs.length; sel = i;
+  const song = songs[i]; toast(`♪ ${song.title} …`);
+  try {
+    const d = await loadSongData(song);
+    if (state !== 'play' && state !== 'paused') { switching = false; return; }
+    const T = actx.currentTime + 0.08;
+    if (srcNode) { srcNode.onended = null; try { srcNode.stop(T); } catch (e) {} }
+    srcNode = actx.createBufferSource(); srcNode.buffer = d.buf; srcNode.connect(analyser); srcNode.start(T);
+    srcNode.onended = () => { if (state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP — the song ended"); };
+    pendingSwitch = Object.assign({ segT0: T - t0 }, d);
+    recSwitches.push({ segT0: T - t0, path: song.path, title: song.title, album: song.album });
+    toast(`♪ ${song.title}`);
+  } catch (e) { toast('could not load ' + song.title); }
+  switching = false;
+}
+function applySwitch(sw) {             // runs at a fixed tick (replays reproduce it exactly)
+  progFloor = Math.max(progFloor, clamp((sw.segT0 - segT0) / songDur));
+  segT0 = sw.segT0; songBuf = sw.buf; songDur = sw.buf.duration; songEnd = segT0 + songDur;
+  onsets = sw.res.onsets; strengths = sw.res.strengths; intensity = sw.res.intensity;
+  const rel = makePlan(songHash(sw.song));                // built on song-relative beats, then moved onto the race clock
+  plan = rel.map(e => Object.assign({}, e, { t: e.t + segT0 })); planIdx = 0;
+  darkZones = buildDark(rel, segT0);
+  onsets = onsets.map(t => t + segT0); lastOnsetIdx = 0;
+  curSong = sw.song; $('song').textContent = sw.song.title;
+  if (FILM) { filmBass = bassEnvelope(songBuf); filmBassT0 = segT0; }
+  pendingSwitch = null;
+}
 async function startSong(song) {
   curSong = song; state = 'loading'; $('msg').textContent = 'loading ' + song.title + ' …';
   let res;
@@ -1019,20 +1077,14 @@ async function startSong(song) {
     songBuf = buf; songDur = buf.duration; res = analyse(buf);
   }
   onsets = res.onsets; strengths = res.strengths; intensity = res.intensity;
-  let h = 0; for (const ch of song.title + song.album) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const h = songHash(song);
   const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
   TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
   simSeed = FILM ? REPLAY.seed : (Math.random() * 2 ** 31) | 0; recSeed = simSeed;
   plan = makePlan(h); resetState();
   simT = 0; tickN = 0; recLog = []; recRun = null; filmT = 0; recChecks = []; filmIdx = 0; filmRun = 0;
-  darkZones = [];
-  const pitTs = plan.filter(e => e.type === 'pit').map(e => e.t);
-  for (let t = 16; t < songDur - 14; t += 1) {
-    const last = darkZones.length ? darkZones[darkZones.length - 1][1] : -1e9;
-    if (t - last < 30) continue;
-    if (pitTs.some(p => t > p - 12 && t < p + 6)) continue;
-    darkZones.push([t, t + 9]);
-  }
+  segT0 = 0; songEnd = songDur; progFloor = 0; pendingSwitch = null; switching = false; recSwitches = []; filmBassT0 = 0;
+  darkZones = buildDark(plan, 0);
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
   END_CELLS.forEach(c => { c.v = null; });
   if (FILM && songBuf && song.path) filmBass = bassEnvelope(songBuf);
@@ -1153,7 +1205,7 @@ function frameBody() {
   adjustWall(inp);
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
-  if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); if (!inp.left && !inp.right) { inp.up = inp.down = false; } }
+  if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); }
   if (state === 'menu' || state === 'over') {
     if (inp.left || inp.right) { mode = mode === 'trial' ? 'song' : 'trial'; localStorage.setItem('ctr_mode', mode); renderMenu(); }
     // song picking on the pad: D-pad steps (hold = scroll, speeding up), L1 / R1 = previous / next album,
@@ -1181,6 +1233,7 @@ function frameBody() {
   }
   if (state === 'loading') { draw(tNow, dt); renderer.render(scene, camera); return; }
   if (inp.pause) { togglePause(); }
+  if (state === 'play' && (inp.prevSong || inp.nextSong)) switchSong(inp.nextSong ? 1 : -1);
   if (state === 'paused') { renderer.render(scene, camera); return; }
   let now = songTime();
   if (TEST) { // auto-pilot for headless tests: steer toward the next obstacle's safe line
@@ -1197,6 +1250,8 @@ function frameBody() {
     let first = true;
     while (simT + PHYS_DT <= now) {
       simT += PHYS_DT;
+      if (FILM && !pendingSwitch && filmSw.length && filmSw[0].segT0 <= simT) pendingSwitch = filmSw.shift();
+      if (pendingSwitch && simT >= pendingSwitch.segT0) applySwitch(pendingSwitch);
       const ti = FILM ? filmInput() : recInput(inp, first); first = false; tickN++;
       while (planIdx < plan.length && plan[planIdx].t - LEAD <= simT) spawn(plan[planIdx++], simT);
       step(ti, simT, PHYS_DT); syncAtt(simT); cullSim(simT);
@@ -1208,6 +1263,7 @@ function frameBody() {
     }
     now = simT;
   } else {
+    if (pendingSwitch && now >= pendingSwitch.segT0) applySwitch(pendingSwitch);
     while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
     acc += dt;
     while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
@@ -1216,9 +1272,9 @@ function frameBody() {
   updateEnv();
   renderer.render(scene, camera);
   if (st.dead && now - st.deadAt > 1.6) finish(false);
-  if (TEST && now > songDur + 12 && state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP");
+  if (TEST && now > songEnd + 12 && state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP");
   // survive mode: the end of the song is the end of the tunnel
-  if (mode !== 'trial' && FINISH > 1e8 && songDur - now < 2.6 && state === 'play' && !st.dead) FINISH = Math.round(st.s + st.v * Math.max(0.8, songDur - now));
+  if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
     st.brokeAt = now; st.finishT = now; st.inv = 9; st.shake = 1.0; st.flash = 0.25;
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
@@ -1231,7 +1287,7 @@ function frameBody() {
   $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS'][st.phaser];
   drawPops();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
-  else { $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
+  else { $('time').textContent = `${fmt(Math.max(0, now - segT0))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
   $('fps').textContent = FILM ? '' : `${fpsShow} fps`;
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
@@ -1267,7 +1323,7 @@ function saveReplay(complete, why) {
   if (!curSong || !tickN) return;
   const rp = { v: 1, song: { path: curSong.path, title: curSong.title, album: curSong.album }, mode, seed: recSeed, mirrors: MIRRORS, wall: WALL,
     ticks: tickN, endT: simT, sr: actx ? actx.sampleRate : null, meta: songMeta(), complete: !!complete, why: why || '', score: Math.round(st.score), finishT: st.finishT || null,
-    date: new Date().toISOString(), checks: recChecks, inputs: recLog };
+    date: new Date().toISOString(), checks: recChecks, switches: recSwitches, inputs: recLog };
   const txt = JSON.stringify(rp);
   try { localStorage.setItem('ctr_last_replay', txt); } catch (e) {}
   fetch('replay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: txt })
@@ -1281,6 +1337,10 @@ if (FILM) {
   mode = REPLAY.mode; MIRRORS = REPLAY.mirrors; WALL = REPLAY.wall; mat.uniforms.uWall.value = WALL;
   const song = songs.find(x => x.path === REPLAY.song.path) || allSongs.find(x => x.path === REPLAY.song.path) || REPLAY.song;
   vClock = 1000; await startSong(song);
+  for (const w of REPLAY.switches || []) {     // decode every song the race switched to, up front
+    const sg = songs.find(x => x.path === w.path) || allSongs.find(x => x.path === w.path) || w;
+    filmSw.push(Object.assign({ segT0: w.segT0 }, await loadSongData(sg)));
+  }
   // film.mjs calls this once per output frame: advance the virtual clock 1/60 s, simulate, render
   window.filmFrame = () => { vClock += 1 / 60; filmT += 1 / 60; frameBody(); return { t: filmT, done: state !== 'play' || filmT > REPLAY.endT + 0.05 }; };
   window.filmReady = true;
