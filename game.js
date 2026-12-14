@@ -64,7 +64,7 @@ const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CE
 const RC = 0.42, RIVAL_CELLS = [[0, 2 * RC, 0], [0, RC, 0], [0, 0, 0], [0, -RC, 0], [RC, 0, 0], [-RC, 0, 0], [RC, -RC, 0], [-RC, -RC, 0],
   [2 * RC, -RC, 0], [-2 * RC, -RC, 0], [0, -RC, RC], [RC, -1.7 * RC, 0], [-RC, -1.7 * RC, 0]];
 const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, BCN_SHOWN = 4, BCN_CELLS = 20, BEACON_MAX = BCN_SHOWN * BCN_CELLS;
-const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX * 2, N_ALL = I_BCN + BEACON_MAX;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX * 2, I_SCN = I_BCN + BEACON_MAX, SCN_N = 900, N_ALL = I_SCN + SCN_N;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
@@ -330,7 +330,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -344,6 +344,10 @@ const trail = Array.from({ length: TRAIL_MAX }, () => ({ p: [0, 0, -9999], t: -9
 function spawn(ev, now) {
   const s = st.s + st.v * (ev.t - now);
   if (s > FINISH - 6) return;
+  if (st.open && s > st.open.s0 - 8 && s < st.open.s1 + 8) {
+    if (ev.type === 'obs') return;
+    if (ev.a != null) ev = Object.assign({}, ev, { a: wrap(st.open.floorA + clamp(wrap(ev.a - st.open.floorA), -1.1, 1.1)) });
+  }
   if (ev.type === 'beacon') { beacons.push({ s, a: ev.a, gold: ev.gold, alive: true }); return; }
   if (ev.type === 'pit') { pits.push({ s0: s, s1: s + st.v * ev.dur * 1.05, a: ev.a }); return; }
   if (ev.type === 'pk') {
@@ -514,6 +518,7 @@ function rivalStep(r, now, dt, vBase) {
   const om = 2.6 * (0.6 + 0.5 * r.skill);
   r.w += (clamp(wrap(tgt - r.a) * 3, -1, 1) * om - r.w) * Math.min(1, dt * 8);
   r.a = wrap(r.a + r.w * dt);
+  if (st.open && r.s >= st.open.s0 - 2 && r.s <= st.open.s1 + 2) { const rl = wrap(r.a - st.open.floorA); if (Math.abs(rl) > HP_HW - 0.1) { r.a = wrap(st.open.floorA + Math.sign(rl) * (HP_HW - 0.1)); r.w = 0; } }
   // speed: contenders are rubber-banded to keep the race close; stragglers just plod
   let tv = vBase * r.pace * (0.6 + 0.4 * r.att.filter(Boolean).length / RCN);
   if (r.kind === 'contender') {
@@ -657,6 +662,12 @@ function step(inp, now, dt) {
   st.dashT = Math.max(0, st.dashT - dt);
   if (!st.dead) st.a = wrap(st.a + dA);
   const s0 = st.s; st.s += st.v * dt;
+  // open half-pipe: decided ~2.5 s ahead so you see the roof peel away in front of you; its floor is wherever "down" is now
+  if (!st.open) { const z = openZones.find(z => now >= z[0] - 2.5 && now < z[0]); if (z) { const sA = st.s + st.v * (z[0] - now); st.open = { floorA: wrap(st.camA), s0: sA, s1: sA + st.v * (z[1] - z[0]) * 1.1, z }; fx('openShell'); } }
+  else if (st.s > st.open.s1 + 60) st.open = null;
+  if (st.open && !st.dead && holeAt(st.s, st.a, true)) {   // drove onto a hole in the cage: you fall out of the track
+    st.energy = 0; st.fellOut = true; $('combo').textContent = 'FELL THROUGH THE CAGE!'; $('combo').style.opacity = 1; comboTimer = 2;
+  }
   // the camera "makes" the ship's spot the floor after a lag: it holds while you steer or pitch (so you see the climb up
   // the wall), then rolls the world round ~0.5 s after you let go; the further up the wall, the faster it catches up
   const camErr = wrap(st.a - st.camA), steering = Math.abs(inp.steer) > 0.1 || Math.abs(st.pitchV) > 1.5;
@@ -747,6 +758,73 @@ function cullSim(now) {
   const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX); pickups.length = 0; pickups.push(...pk2);
   for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
 }
+// ------------------------------------------------------------------ half-pipe scenery (one theme per song)
+// Every theme is built from the same art cubes. Slices every 4 m along the track; each slice is generated from a hash
+// of its index, so the scenery is stable as you fly through it. sky = the colour the fog/sky turns while the roof is open.
+const SCN_SLICE = 4, SCN_PER = 12;
+const SCN_THEMES = [
+  { name: 'ART CITY', sky: [0.05, 0.07, 0.16] },        // skyscraper towers of art cubes on both sides
+  { name: 'FLOATING ISLES', sky: [0.12, 0.05, 0.14] },  // big tumbling cubes drifting overhead
+  { name: 'COLONNADE', sky: [0.15, 0.08, 0.03] },       // pillars and arches marching past
+  { name: 'HELIX', sky: [0.02, 0.1, 0.12] },            // two strands spiralling around the track
+  { name: 'PYRAMIDS', sky: [0.14, 0.09, 0.05] },        // stepped cube mountains in the distance
+];
+let sceneryTheme = 0, scnShown = false;
+const FOG0 = FOG.clone();
+const hrand = (q, k) => { const x = Math.sin(q * 127.1 + k * 311.7 + sceneryTheme * 74.7) * 43758.5453; return x - Math.floor(x); };
+function sliceCubes(q, out) {           // fills out[] with [lateral, up, along, size, spin] for slice q; lateral/up in metres
+  out.length = 0;
+  const th = sceneryTheme, R = (k) => hrand(q, k);
+  if (th === 0) {                       // ART CITY: a tower each side, 2.4 m blocks stacked up from below the floor
+    for (const side of [-1, 1]) {
+      if (R(side + 3) < 0.25) continue;
+      const x = side * (9 + R(side + 5) * 24), hgt = 2 + Math.floor(R(side + 7) * 5);   // bases sit at the rim so they rise above it
+      for (let k = 0; k < hgt && out.length < SCN_PER; k++) out.push([x, -1 + k * 3.3, R(side + 9) * 2, 3.2, 0]);
+    }
+  } else if (th === 1) {                // FLOATING ISLES
+    for (let k = 0; k < 3; k++) if (R(k) < 0.55) out.push([(R(k + 10) * 2 - 1) * 45, 6 + R(k + 20) * 30, R(k + 30) * 4, 1.5 + R(k + 40) * 4.5, 0.4 + R(k + 50)]);
+  } else if (th === 2) {                // COLONNADE: a pair of pillars every 3rd slice, an arch over the top every 9th
+    if (q % 3 === 0) for (const side of [-1, 1]) for (let k = 0; k < 4; k++) out.push([side * 9, 0 + k * 2.4, 0, 2.3, 0]);
+    if (q % 9 === 0) for (let k = 0; k <= 8 && out.length < SCN_PER; k++) { const u = k / 8 * Math.PI; out.push([-Math.cos(u) * 9, 9.6 + Math.sin(u) * 6, 0, 2.3, 0]); }
+  } else if (th === 3) {                // HELIX: two strands, radius 15
+    for (const st2 of [0, Math.PI]) { const u = q * 0.42 + st2; out.push([Math.cos(u) * 15, Math.sin(u) * 15, 0, 1.8, 0.8]); }
+    if (R(1) < 0.3) out.push([(R(2) * 2 - 1) * 40, 10 + R(3) * 25, 0, 1.2, 1]);
+  } else {                              // PYRAMIDS: stepped mountains every 5th slice, far out on alternating sides
+    if (q % 5 === 0) {
+      const side = R(1) < 0.5 ? -1 : 1, x0 = side * (16 + R(2) * 16), lv = 3 + Math.floor(R(3) * 2);
+      for (let l = 0; l < lv; l++) for (let k = -(lv - 1 - l); k <= lv - 1 - l && out.length < SCN_PER; k += 2) out.push([x0 + k * 3.6, -1 + l * 3.8, 0, 3.7, 0]);
+    }
+  }
+  return out;
+}
+const scnBuf = [];
+function drawScenery(now) {
+  const o = st.open, want = o && st.s > o.s0 - 160 && st.s < o.s1 + 40;
+  // sky/fog drift toward this song's sky colour while the roof is open, and thin out so the scenery reads further away
+  const mix = o ? clamp((st.s - (o.s0 - 40)) / 40) * clamp((o.s1 + 20 - st.s) / 30) : 0;
+  const sky = SCN_THEMES[sceneryTheme].sky;
+  FOG.setRGB(FOG0.r + (sky[0] - FOG0.r) * mix, FOG0.g + (sky[1] - FOG0.g) * mix, FOG0.b + (sky[2] - FOG0.b) * mix);
+  mat.uniforms.uDensity.value = 0.021 - 0.012 * mix;
+  if (!want) { if (scnShown) { for (let i = 0; i < SCN_N; i++) hide(I_SCN + i); scnShown = false; } return; }
+  scnShown = true;
+  let n = 0;
+  const q0 = Math.max(Math.floor((o.s0 - 30) / SCN_SLICE), Math.floor((st.s - 12) / SCN_SLICE));
+  const q1 = Math.min(Math.ceil((o.s1 + 80) / SCN_SLICE), Math.ceil((st.s + 230) / SCN_SLICE));
+  for (let q = q0; q <= q1 && n < SCN_N; q++) {
+    const sq = q * SCN_SLICE, F = frame(sq), U = radial(F, o.floorA + Math.PI), Xs = radial(F, o.floorA + Math.PI / 2);
+    const rise = clamp((st.s + 230 - sq) / 60);          // things grow up out of the haze as they come into range
+    for (const [x, y, z, size, spin] of sliceCubes(q, scnBuf)) {
+      if (n >= SCN_N) break;
+      const p = add(add(add(F.C, mul(Xs, x)), mul(U, y)), mul(F.T, z));
+      let A = Xs, B = F.T, Cc = U;
+      if (spin) { const t = now * spin * 0.6 + q; const c = Math.cos(t), si = Math.sin(t); A = add(mul(Xs, c), mul(F.T, si)); B = add(mul(F.T, c), mul(Xs, -si)); }
+      const i = I_SCN + n++;
+      put(i, p, A, B, Cc, size * rise);
+      aGlow[i] = 0.9 + 0.3 * Math.sin(now * 2 + q * 0.7);      // scenery glows so it reads against the sky
+    }
+  }
+  for (; n < SCN_N; n++) hide(I_SCN + n);
+}
 // 3D voxel glyphs for the gun upgrades: "X" then the digit, 5 rows tall, centred
 const GLYPH = { X: ['1.1', '1.1', '.1.', '1.1', '1.1'], 2: ['111', '..1', '111', '1..', '111'], 3: ['111', '..1', '111', '..1', '111'], 4: ['1.1', '1.1', '111', '..1', '..1'] };
 const glyphCache = {};
@@ -796,20 +874,31 @@ function draw(now, dt) {
     const ahead = s - st.s, grow = (s > FINISH + 2.2 ? 0 : clamp((LEN - BEHIND - ahead) / 10)) * SP * 0.97;
     const wave = Math.exp(-(((ahead - sinceBeat * 160) / 4) ** 2)) * (0.4 + 0.6 * bass);
     const far = clamp(1.2 - ahead / 110), g0 = 0.06 + 0.8 * wave + 0.12 * pulse;
+    const op = st.open ? clamp((s - st.open.s0) / 7) * clamp((st.open.s1 - s) / 7) : 0;   // how open the roof is at this ring
     for (let k = 0; k < NA; k++) {
       const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s, ca = Math.cos(a), sa = Math.sin(a);
+      let peel = 0, bar = 0;
+      if (op > 0 && Math.abs(wrap(a - st.open.floorA)) > HP_HW + 0.08) {
+        const ringBar = (Math.round(s / SP) % 3) === 0, railBar = k % 3 === 0;
+        if ((ringBar || railBar) && !holeAt(s, a, false)) bar = ringBar ? 1 : 2; else peel = op;
+      }
       const Rx = N1[0] * ca + N2[0] * sa, Ry = N1[1] * ca + N2[1] * sa, Rz = N1[2] * ca + N2[2] * sa;
       const Xx = T[1] * Rz - T[2] * Ry, Xy = T[2] * Rx - T[0] * Rz, Xz = T[0] * Ry - T[1] * Rx;
       const o = i * 16;
-      M[o] = Xx * grow; M[o + 1] = Xy * grow; M[o + 2] = Xz * grow; M[o + 3] = 0;
-      M[o + 4] = T[0] * grow; M[o + 5] = T[1] * grow; M[o + 6] = T[2] * grow; M[o + 7] = 0;
-      M[o + 8] = -Rx * grow; M[o + 9] = -Ry * grow; M[o + 10] = -Rz * grow; M[o + 11] = 0;
-      M[o + 12] = C[0] + Rx * RAD; M[o + 13] = C[1] + Ry * RAD; M[o + 14] = C[2] + Rz * RAD; M[o + 15] = 1;
+      if (peel >= 0.999) { hide(i); continue; }
+      const gr = grow * (1 - peel), rad = RAD + peel * peel * 26 * (0.6 + 0.4 * Math.sin(i * 12.9898));   // roof cubes fly off outward and shrink
+      const thin = bar ? 1 - 0.78 * op : 1;           // cage bars: the cube slims down into a rod along the bar's direction
+      const gx = gr * (bar === 2 ? thin : 1), gt = gr * (bar === 1 ? thin : 1), gn = gr * (bar ? thin : 1);
+      M[o] = Xx * gx; M[o + 1] = Xy * gx; M[o + 2] = Xz * gx; M[o + 3] = 0;
+      M[o + 4] = T[0] * gt; M[o + 5] = T[1] * gt; M[o + 6] = T[2] * gt; M[o + 7] = 0;
+      M[o + 8] = -Rx * gn; M[o + 9] = -Ry * gn; M[o + 10] = -Rz * gn; M[o + 11] = 0;
+      M[o + 12] = C[0] + Rx * rad; M[o + 13] = C[1] + Ry * rad; M[o + 14] = C[2] + Rz * rad; M[o + 15] = 1;
       const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.5 : 0;
       aGlow[i] = Math.min(1, g0 + tw) * far;
       aMirror[i] = MIRRORS && Math.sin(s * 0.07 + 1.3 * Math.sin(s * 0.013)) * Math.cos(a * 2 + s * 0.031) > 0.55 ? 1 : 0;
     }
   }
+  drawScenery(now);
   // ---- obstacles: fly in out of the wall, sit, smash
   const keep = [];
   for (const o of obstacles) {
@@ -1028,7 +1117,7 @@ function draw(now, dt) {
 
 // ------------------------------------------------------------------ menu, loading, HUD
 const $ = (id) => document.getElementById(id);
-let darkZones = [];
+let darkZones = [], openZones = [];
 let segT0 = 0, songEnd = 0, progFloor = 0, pendingSwitch = null, switching = false, recSwitches = [], filmBassT0 = 0, filmSw = [];
 let menuHold = 0, menuRep = 0;
 let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
@@ -1061,6 +1150,32 @@ const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(
 const bestKey = () => (mode === 'trial' ? 'ctr_tt_' : 'ctr_best_') + (curSong ? curSong.path || curSong.title : '');
 
 function songHash(song) { let h = 0; for (const ch of song.title + song.album) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; }
+// open half-pipe sections: the top of the tube peels away for ~13 s and you race a half shell through this song's scenery.
+// Kept clear of dark sections and pit stops, at least 45 s apart.
+const OPEN_DUR = 13, HP_HW = 1.5;
+// the exposed half is a see-through cage of art-cube bars; a few patches have no bars at all. Holes are rare, sit well up
+// on the roof (never on the half-pipe floor), and only count if your ship is fully inside one.
+const HOLE_S = SP * 6, HOLE_A = 8, HOLE_P = 0.08;
+function holeAt(s, a, strict) {
+  const o = st.open; if (!o || s < o.s0 + 14 || s > o.s1 - 10) return false;
+  const rel = wrap(a - o.floorA); if (Math.abs(rel) < HP_HW + 0.35) return false;
+  const u = (s - o.s0) / HOLE_S, v = (wrap(a - o.floorA - Math.PI) + Math.PI) / (2 * Math.PI) * HOLE_A;
+  const cs = Math.floor(u), ca = Math.floor(v);
+  if (strict && (u - cs < 0.15 || u - cs > 0.85 || v - ca < 0.2 || v - ca > 0.8)) return false;
+  const x = Math.sin(cs * 91.7 + ca * 47.3 + o.z[0] * 13.1) * 43758.5453;
+  return x - Math.floor(x) < HOLE_P;
+}      // HP_HW: how far up each side the half-pipe goes (radians from the floor's centre)
+function buildOpen(pl, dz, off) {
+  const Z = [], pitTs = pl.filter(e => e.type === 'pit').map(e => e.t);
+  for (let t = 22; t < songDur - OPEN_DUR - 10; t += 1) {
+    const last = Z.length ? Z[Z.length - 1][1] : -1e9;
+    if (t - last < 45) continue;
+    if (pitTs.some(p => p > t - 10 && p < t + OPEN_DUR + 8)) continue;
+    if (dz.some(([a, b]) => b > t - 6 - off && a < t + OPEN_DUR + 6 - off)) continue;   // dz is already on the race clock
+    Z.push([t, t + OPEN_DUR]);
+  }
+  return Z.map(([a, b]) => [a + off, b + off]);
+}
 function buildDark(pl, off) {            // dark sections: one every ~30 s, kept clear of pit stops (song-relative plan)
   const Z = [], pitTs = pl.filter(e => e.type === 'pit').map(e => e.t);
   for (let t = 16; t < songDur - 14; t += 1) {
@@ -1107,7 +1222,7 @@ function applySwitch(sw) {             // runs at a fixed tick (replays reproduc
   onsets = sw.res.onsets; strengths = sw.res.strengths; intensity = sw.res.intensity;
   const rel = makePlan(songHash(sw.song));                // built on song-relative beats, then moved onto the race clock
   plan = rel.map(e => Object.assign({}, e, { t: e.t + segT0 })); planIdx = 0;
-  darkZones = buildDark(rel, segT0);
+  darkZones = buildDark(rel, segT0); openZones = buildOpen(rel, darkZones, segT0); sceneryTheme = songHash(sw.song) % SCN_THEMES.length;
   onsets = onsets.map(t => t + segT0); lastOnsetIdx = 0;
   curSong = sw.song; $('song').textContent = sw.song.title;
   if (FILM) { filmBass = bassEnvelope(songBuf); filmBassT0 = segT0; }
@@ -1131,7 +1246,7 @@ async function startSong(song) {
   plan = makePlan(h); resetState();
   simT = 0; tickN = 0; recLog = []; recRun = null; filmT = 0; recChecks = []; filmIdx = 0; filmRun = 0;
   segT0 = 0; songEnd = songDur; progFloor = 0; pendingSwitch = null; switching = false; recSwitches = []; filmBassT0 = 0;
-  darkZones = buildDark(plan, 0);
+  darkZones = buildDark(plan, 0); openZones = buildOpen(plan, darkZones, 0); sceneryTheme = h % SCN_THEMES.length;
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
   END_CELLS.forEach(c => { c.v = null; });
   if (FILM && songBuf && song.path) filmBass = bassEnvelope(songBuf);
@@ -1321,7 +1436,7 @@ function frameBody() {
   fx('engine', { playing: state === 'play', speed: st.v, boosting: st.boosting, burnPow: st.burnPow, superCharged: st.burnPow > 1.15, dead: st.dead }); fx('pit', st.inPit && !st.dead);
   updateEnv();
   renderer.render(scene, camera);
-  if (st.dead && now - st.deadAt > 1.6) finish(false);
+  if (st.dead && now - st.deadAt > 1.6) finish(false, st.fellOut ? 'FELL THROUGH A HOLE IN THE CAGE' : undefined);
   if (TEST && now > songEnd + 12 && state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP");
   // survive mode: the end of the song is the end of the tunnel
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
@@ -1341,6 +1456,7 @@ function frameBody() {
   $('fps').textContent = FILM ? '' : `${fpsShow} fps`;
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
+  if (st.open && st.s > st.open.s0 - 120 && st.s < st.open.s0 + 40) $('speedo').textContent = 'OPEN SKY — ' + SCN_THEMES[sceneryTheme].name + '  ·  mind the holes in the cage';
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('plasma').firstElementChild.style.width = st.plasma + '%';

@@ -158,4 +158,11 @@ export function pit(inPit) {                        // pit-stop repair beams: a 
   }
   pitHum.g.gain.setTargetAtTime(inPit ? 0.06 : 0, now(), 0.12);
 }
+export function openShell() {                     // the roof peels away: a rising whoosh of wind
+  if (!ok('open', 2)) return;
+  const t = now(), f = filt('bandpass', 300, 0.8); f.frequency.exponentialRampToValueAtTime(1800, t + 2.2);
+  const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.18, t + 1.4); g.gain.exponentialRampToValueAtTime(0.0001, t + 3);
+  chain(noise(3.1, t), f, g, bus);
+  [392, 523, 659].forEach((fr, k) => { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fr; const og = ctx.createGain(); env(og, t + 0.8 + k * 0.18, 0.2, 0.05, 1.6); chain(o, og, bus); o.start(t + 0.8 + k * 0.18); o.stop(t + 2.6 + k * 0.18); });
+}
 export function silence() { engine({ playing: false }); pit(false); }

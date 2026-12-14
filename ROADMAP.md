@@ -15,7 +15,10 @@
    - **Hidden bonus obstacles**: some "obstacles" are really bonus caches disguised as walls, given away only to perceptive eyes (a faint shimmer, a pulse slightly off the beat, a seam in the art tiles). Ram one on purpose and it bursts into bonus points instead of damage. Sometimes the tell is obvious, sometimes barely there, and sometimes a real obstacle **fakes the tell** to trick you.
    - **End-of-level upgrade shop**: after you break through the end wall, bonus points convert into upgrades for the next level (phaser level, stronger bunker, turbo capacity, hull repair).
 2. **Ramps** — launch you airborne over obstacles; you land with a thud (camera shake, sparks).
-3. **Half-pipe levels** — open half-tunnels instead of a full tube:
+3. **Open-sky half-shell sections** — BUILT Dec 14 (first version): once or twice a song (~13 s, away from dark sections and pit stops) the roof of the tube peels away. The floor half stays solid; the exposed half becomes a **see-through cage of art-cube bars**, so you watch the scenery through it. A few rare **holes** in the cage (no bars, so you can see them coming) sit well up on the roof: drive onto one and you fall out and die. No wall obstacles inside the open stretch; pickups, beacons and pits sit on the floor half; rivals stay on the floor half.
+   - **Each song has its own scenery** (picked from the song): Art City (towers), Floating Isles (tumbling cubes), Colonnade (pillars and arches), Helix (spiralling strands), Pyramids (stepped mountains), each with its own sky colour.
+   - Still to do from the original idea: **wind** pushing the ship and moving the scenery, cages that disappear at random, and flying off the edge -> respawn **blinking with a time penalty** instead of dying.
+   - Original notes: **Half-pipe levels** — open half-tunnels instead of a full tube:
    - **Wind** that pushes the ship around, and also moves the scenery on the half-pipes.
    - Different scenery from the tube levels.
    - **Cages** arch over the top in places and act as a barrier against flying off; they often disappear at random, leaving fully open shells.
