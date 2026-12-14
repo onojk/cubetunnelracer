@@ -576,13 +576,14 @@ function drawRivals(now, dark) {
 }
 
 // ------------------------------------------------------------------ phasers: one shot per gun in the air (single / double / triple)
+const GUN_COL = { 1: [3.2, 0.12, 0.08], 2: [0.35, 0.9, 2.8], 3: [2.3, 0.35, 2.7], 4: [2.6, 1.7, 0.2] };   // red, blue, violet, gold
 const GUNS = { 1: [0], 2: [-0.3, 0.3], 3: [0, -0.3, 0.3], 4: [-0.44, -0.15, 0.15, 0.44] };   // 1 to 4 wide
 // blasters: hold fire for rapid bolts (12 volleys a second). Every volley drains the plasma magazine; it refills fast once
 // you ease off the trigger, but run it dry and the guns lock until it's back to 35%.
 const FIRE_RATE = 12, PLASMA_COST = 1.4, PLASMA_REFILL = 30, PLASMA_DELAY = 0.3;
 function firePhasers(now) {
   const guns = GUNS[st.phaser];
-  guns.forEach((da, g) => { if (st.shots.length < SHOT_MAX) st.shots.push({ g, s: st.s + 1.6, a: wrap(st.a + da), t0: now }); });
+  guns.forEach((da, g) => { if (st.shots.length < SHOT_MAX) st.shots.push({ g, s: st.s + 1.6, a: wrap(st.a + da), t0: now, lvl: st.phaser }); });
 }
 function stepGuns(inp, now, dt) {
   st.gunCd -= dt;
@@ -835,12 +836,13 @@ function draw(now, dt) {
     if (!sh) { hide(I_SHOT + 2 * j); hide(I_SHOT + 2 * j + 1); continue; }
     const len = 3.6, F = frame(sh.s - len * 0.5), R = radial(F, sh.a), X = cross(F.T, R), Z = mul(R, -1), P = add(F.C, mul(R, SHIP_R));
     const flick = 0.9 + 0.1 * Math.sin(now * 90 + j);
-    putBolt(I_SHOT + 2 * j, P, X, F.T, Z, 0.34 * flick, len);          // red glow sheath
+    putBolt(I_SHOT + 2 * j, P, X, F.T, Z, 0.34 * flick, len);          // glow sheath in the gun level's colour
+    aTint.set(GUN_COL[sh.lvl || 1], (I_SHOT + 2 * j) * 3);
     putBolt(I_SHOT + 2 * j + 1, P, X, F.T, Z, 0.09, len * 0.8);        // white-hot core
     aGlow[I_SHOT + 2 * j] = 1.5; aGlow[I_SHOT + 2 * j + 1] = 2.6;
   }
   // ---- gun upgrades: a glowing, spinning 3D "X2" / "X3" / "X4" built from art cubes, showing the guns you'd have if
-  // you fly through it now (blue = one more gun, gold = two more)
+  // you fly through it now; it glows in that gun level's colour (X2 blue, X3 violet, X4 gold) -- the same as its bolts
   if (!TICKED) for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
   const shown = beacons.filter(b => b.alive && b.s - st.s < 140 && b.s > st.s - 4).slice(0, BCN_SHOWN);
   for (let j = 0; j < BCN_SHOWN; j++) {
@@ -851,7 +853,7 @@ function draw(now, dt) {
     const xa = add(mul(X0, Math.cos(th)), mul(F.T, Math.sin(th))), za = cross(xa, R);   // spins about the floor's "up"
     const C = add(F.C, mul(R, RAD - 2.4 - 0.12 * Math.sin(now * 3 + j)));
     const pulse = 0.5 + 0.5 * Math.sin(now * 7 + j), cs = 0.42, flip = Math.cos(th) < 0 ? -1 : 1;   // two-sided sign: always reads right
-    const tint = b.gold ? [2.6, 1.7, 0.2] : [0.35, 0.9, 2.8];
+    const tint = GUN_COL[lvl];                 // same colour as the bolts you'll be firing
     for (let q = 0; q < BCN_CELLS; q++) {
       const idx = base + q, c = cells[q];
       if (!c) { hide(idx); continue; }
@@ -1336,7 +1338,9 @@ function frameBody() {
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('plasma').firstElementChild.style.width = st.plasma + '%';
-  $('plasma').firstElementChild.style.background = st.gunLock ? '#5a1a1a' : 'linear-gradient(90deg, #ff3a2a, #ffd0c0)';
+  const gcss = ['', '#ff3a2a', '#4aa8ff', '#c060ff', '#ffc83a'][st.phaser];   // HUD matches the bolt colour
+  $('plasma').firstElementChild.style.background = st.gunLock ? '#5a1a1a' : `linear-gradient(90deg, ${gcss}, #fff0e8)`;
+  $('gun').style.color = gcss;
   $('turbo').firstElementChild.style.width = (st.turbo / 2) + '%';
   $('turbo').firstElementChild.style.background = st.turboLock ? '#7a3a1a'
     : st.turbo > 100 ? `linear-gradient(90deg, #ff7a1a 0%, #ffe08a ${100 / (st.turbo / 100)}%, #7ad8ff ${100 / (st.turbo / 100)}%, #e8f6ff 100%)` : 'linear-gradient(90deg, #ff7a1a, #ffe08a)';
