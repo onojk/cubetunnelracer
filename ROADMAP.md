@@ -11,6 +11,9 @@
    - **Straggler packs** move in formation like invader rows, and get faster and twitchier as you pick them off.
    - Every hit knocks cubes off whatever it strikes.
    - **Blast through obstacles — if you plan ahead**: every phaser hit blows a few cubes out of an obstacle wall; a ship-sized hole takes several hits through three layers. With one shot in the air at a time (and flight time to the wall), you have to start firing as soon as an obstacle begins assembling out of the tunnel wall — **no last-minute blasting**. Any cube still on your line hits you. Double/triple phasers make it more practical.
+1c. **Points everywhere, live** — the score ticks up in real time with little popups where each point came from: blasting cubes (bonus for clearing a full hole), close dodges, near misses with rivals, hitting rivals and the saucer, grabbing beacons, long turbo burns; combos multiply it all.
+   - **Hidden bonus obstacles**: some "obstacles" are really bonus caches disguised as walls, given away only to perceptive eyes (a faint shimmer, a pulse slightly off the beat, a seam in the art tiles). Ram one on purpose and it bursts into bonus points instead of damage. Sometimes the tell is obvious, sometimes barely there, and sometimes a real obstacle **fakes the tell** to trick you.
+   - **End-of-level upgrade shop**: after you break through the end wall, bonus points convert into upgrades for the next level (phaser level, stronger bunker, turbo capacity, hull repair).
 2. **Ramps** — launch you airborne over obstacles; you land with a thud (camera shake, sparks).
 3. **Half-pipe levels** — open half-tunnels instead of a full tube:
    - **Wind** that pushes the ship around, and also moves the scenery on the half-pipes.
