@@ -45,7 +45,13 @@ const SHIP_CELLS = [];
   SHIP_CELLS.push([0, -c, c], [0, -2 * c, c], [0, c, c * 0.9]);
   for (const s of [-1, 1]) SHIP_CELLS.push([s * c, -2 * c, 0]);
 }
-const I_TRAIL = I_SHIP + SHIP_CELLS.length, I_DEB = I_TRAIL + TRAIL_MAX, N_ALL = I_DEB + DEBRIS_MAX;
+const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, N_ALL = I_BEAM + BEAM_MAX;
+// ship cubes come off outermost first (wing tips, fins), the spine goes last
+const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
+  const r = ([x, y, z]) => Math.abs(x) * 1.4 + Math.abs(y - 0.7) * 0.5 + Math.abs(z) * 1.2;
+  return r(SHIP_CELLS[j]) - r(SHIP_CELLS[i]);
+});
 
 const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3);
 for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
@@ -54,7 +60,10 @@ setTint(I_OBS, I_PK, [1.25, 0.38, 0.16]);      // obstacles burn warm
 setTint(I_PK, I_SHIP, [0.5, 1.0, 0.95]);      // pickups burn cyan
 setTint(I_SHIP, I_TRAIL, [1.35, 1.3, 1.2]);
 setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
-geo.setAttribute('aTile', new THREE.InstancedBufferAttribute(aTile, 1));
+setTint(I_PIT, I_BEAM, [0.35, 1.0, 0.55]);      // pit runway: green
+setTint(I_BEAM, N_ALL, [0.5, 1.0, 1.0]);      // repair beams: cyan
+const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('aTile', tileAttr);
 const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aGlow', glowAttr);
 geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(aTint, 3));
@@ -218,6 +227,17 @@ function makePlan(seed) {
     ev.push({ t, type: 'obs', arcs, spin, kind, safe: g });
     last = t; prevGap = g;
   }
+  // pit stops: every ~35-55 s, in the calmest stretch available; clear obstacles and pickups out of them
+  const PIT_DUR = 3.2; let lastPit = 0; const pitsT = [];
+  for (let t = 26; t < songDur - 10; t += 0.5) {
+    const gap = t - lastPit;
+    if ((gap >= 35 && intensityAt(t) < 0.5) || gap >= 55) { pitsT.push(t); lastPit = t; }
+  }
+  for (const tp of pitsT) {
+    const prev = ev.filter(e => e.type === 'obs' && e.t < tp - 0.8).pop();
+    for (let i = ev.length - 1; i >= 0; i--) if (ev[i].t > tp - 0.9 && ev[i].t < tp + PIT_DUR + 0.6) ev.splice(i, 1);
+    ev.push({ t: tp, type: 'pit', dur: PIT_DUR, a: prev ? prev.safe : -Math.PI / 2 });
+  }
   ev.sort((a, b) => a.t - b.t);
   return ev;
 }
@@ -227,17 +247,19 @@ const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
     lastPick: 0, inv: 0, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
-    pickups: 0, hits: 0, fov: 72 });
+    pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
+  pits.length = 0; beams.length = 0;
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
   for (let i = I_OBS; i < N_ALL; i++) if (i < I_SHIP || i >= I_TRAIL) hide(i);
   trailHead = 0; debHead = 0; debris.length = 0; planIdx = 0;
 }
-const obstacles = [], pickups = [], debris = [];
+const obstacles = [], pickups = [], debris = [], pits = [], beams = [];
 let obsFree = [], trailHead = 0, debHead = 0;
 const trail = Array.from({ length: TRAIL_MAX }, () => ({ p: [0, 0, -9999], t: -9 }));
 
 function spawn(ev, now) {
   const s = st.s + st.v * (ev.t - now);
+  if (ev.type === 'pit') { pits.push({ s0: s, s1: s + st.v * ev.dur * 1.05, a: ev.a }); return; }
   if (ev.type === 'pk') {
     const slot = pickups.length < PK_MAX ? pickups.length : -1; if (slot < 0) return;
     pickups.push({ s, a: ev.a, alive: true, slot: 0 });
@@ -296,7 +318,8 @@ function step(inp, now, dt) {
   let target = vBase * (st.boosting ? 1.65 : 1) * (inp.brake ? 0.55 : 1);
   if (st.dead) target = 0;
   st.v += (target - st.v) * Math.min(1, dt * (st.boosting ? 2.4 : 1.7));
-  st.energy = clamp(st.energy + (st.boosting ? -14 : 3.5) * dt, 0, 100);
+  st.inPit = !st.dead && pits.some(p => st.s >= p.s0 && st.s <= p.s1 && Math.abs(wrap(st.a - p.a)) < 0.6);
+  st.energy = clamp(st.energy + (st.boosting ? -14 : 1.2) * dt + (st.inPit ? 42 * dt : 0), 0, 100);
   // steering: right on the stick moves the ship right on screen (increasing angle -- verified in the headless test)
   const om = 3.7 * (0.9 + 0.25 * clamp((st.v - 30) / 40));
   st.w += (inp.steer * om - st.w) * Math.min(1, dt * 30);
@@ -319,7 +342,7 @@ function step(inp, now, dt) {
     for (const [c, hw] of o.arcs) if (Math.abs(wrap(st.a - (c + o.spin * tl))) < hw + SHIP_HALF) hit = true;
     if (hit && st.inv === 0 && !st.dead) {
       st.energy -= 22; st.v *= 0.5; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
-      o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 26, 9);
+      o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8);
     } else if (!hit) { st.score += 50 * st.combo; }
   }
   for (const p of pickups) {
@@ -329,7 +352,8 @@ function step(inp, now, dt) {
       st.energy = clamp(st.energy + 4, 0, 100); showCombo();
     } else p.alive = false;
   }
-  if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; shipBurst(); }
+  if (qs.has('god')) st.energy = Math.max(st.energy, 12);
+  if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); }
 }
 
 // ------------------------------------------------------------------ effects
@@ -340,7 +364,12 @@ function burst(p, n, sp) {
                   t: 0, life: 0.8 + Math.random() * 0.7, sc: 0.18 + Math.random() * 0.25, r: [Math.random() * 6, Math.random() * 6] };
   }
 }
-function shipBurst() { burst(tubePoint(frame(st.s), st.a, SHIP_R), 60, 12); }
+function shipBurst() { burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 12); }
+function shed(p, tile, vel, sc) {          // a real ship cube breaking off, same art faces
+  const i = debHead; debHead = (debHead + 1) % DEBRIS_MAX;
+  debris[i] = { p: [...p], v: vel, t: 0, life: 1.6 + Math.random() * 0.8, sc, r: [Math.random() * 8 - 4, Math.random() * 8 - 4] };
+  aTile[I_DEB + i] = tile; tileAttr.needsUpdate = true;
+}
 let comboTimer = 0;
 function showCombo() { const el = document.getElementById('combo'); el.textContent = st.combo > 1 ? `x${st.combo}` : '+100'; el.style.opacity = 1; comboTimer = 0.6; }
 
@@ -411,14 +440,45 @@ function draw(now, dt) {
   let X0 = cross(Fs.T, Rs), Z0 = mul(Rs, -1);
   const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
   const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
-  SHIP_CELLS.forEach(([lx, ly, lz], j) => {
-    if (st.dead) { hide(I_SHIP + j); return; }
-    const p = add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz));
+  const dmg = 1 - st.energy / 100;
+  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 85))));
+  let have = st.att.filter(Boolean).length;
+  const cellPos = (j) => { const [lx, ly, lz] = SHIP_CELLS[j]; return add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz)); };
+  for (const j of DETACH_ORDER) {               // break off: outer cubes first, tumbling away behind
+    if (have <= want) break;
+    if (!st.att[j]) continue;
+    st.att[j] = false; have--;
+    const out = norm(add(mul(X, SHIP_CELLS[j][0] || (Math.random() - 0.5)), mul(Z, 0.6 + Math.random())));
+    const sp = st.dead ? 9 + Math.random() * 8 : 3 + Math.random() * 3;
+    shed(cellPos(j), aTile[I_SHIP + j], add(mul(out, sp), mul(Fs.T, st.dead ? Math.random() * 8 - 4 : -6 - Math.random() * 6)), 0.42);
+  }
+  for (const j of [...DETACH_ORDER].reverse()) { // repair: inner cubes come back first, beamed in from the pit wall
+    if (have >= want || st.dead) break;
+    if (st.att[j]) continue;
+    st.att[j] = true; have++;
+    const pit = pits.find(p => st.s >= p.s0 - 5 && st.s <= p.s1 + 5);
+    const Fw = frame(st.s + 4 + Math.random() * 6);
+    st.reat[j] = { t0: now, from: tubePoint(Fw, (pit ? pit.a : st.a) + (Math.random() - 0.5) * 1.2, RAD - 0.3) };
+  }
+  const jit = dmg > 0.35 ? (dmg - 0.35) * 0.22 : 0;
+  SHIP_CELLS.forEach((_, j) => {
+    if (!st.att[j]) { hide(I_SHIP + j); return; }
+    let p = cellPos(j);
+    if (jit) p = add(p, [(Math.random() - 0.5) * jit, (Math.random() - 0.5) * jit, (Math.random() - 0.5) * jit]);
+    let g = (st.inv > 0 && Math.floor(now * 20) % 2) ? 0.1 : 0.95 + 0.2 * pulse + (st.boosting ? 0.3 : 0);
+    if (dmg > 0.4 && Math.random() < (dmg - 0.4) * 0.5) g = 0.15;          // sputtering
+    const ra = st.reat[j];
+    if (ra) {
+      const e = clamp((now - ra.t0) / 0.4), ee = e * e * (3 - 2 * e);
+      p = add(mul(ra.from, 1 - ee), mul(p, ee)); g = 1.6 * (1 - ee) + g * ee;
+      if (e >= 1) st.reat[j] = null;
+    }
     put(I_SHIP + j, p, X, Fs.T, Z, 0.42);
-    aGlow[I_SHIP + j] = (st.inv > 0 && Math.floor(now * 20) % 2) ? 0.1 : 0.95 + 0.2 * pulse + (st.boosting ? 0.3 : 0);
+    aGlow[I_SHIP + j] = g;
   });
   // ---- engine trail (left behind in world space)
   if (!st.dead) for (const sx of [-0.44, 0.44]) {
+    if (Math.random() < dmg * 0.7) continue;
     const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
     t.p = add(add(shipP, mul(X, sx)), mul(Fs.T, -1.1)); t.t = now; t.big = st.boosting;
   }
@@ -437,6 +497,38 @@ function draw(now, dt) {
     const Xd = [Math.cos(a1), Math.sin(a1), 0], Yd = norm([-Math.sin(a1) * Math.cos(a2), Math.cos(a1) * Math.cos(a2), Math.sin(a2)]);
     put(I_DEB + j, d.p, Xd, Yd, cross(Xd, Yd), d.sc * (1 - d.t / d.life));
     aGlow[I_DEB + j] = 1.1 * (1 - d.t / d.life);
+  }
+  // ---- pit runway: a strip of green landing lights on one side of the tube, chasing forward
+  let pi = 0;
+  for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
+  for (const pt of pits) {
+    if (pt.s0 - st.s > 115) continue;
+    for (let s = pt.s0; s <= pt.s1 && pi < PIT_MAX; s += 1.5) {
+      if (s < st.s - 6 || s - st.s > 115) continue;
+      const F = frame(s);
+      for (const da of [-0.34, 0, 0.34]) {
+        if (pi >= PIT_MAX) break;
+        const R = radial(F, pt.a + da);
+        put(I_PIT + pi, add(F.C, mul(R, RAD - 0.42)), cross(F.T, R), F.T, mul(R, -1), 0.62);
+        aGlow[I_PIT + pi] = (0.45 + 0.9 * Math.max(0, Math.sin((s - now * 45) / 2.2))) * clamp(1.3 - (s - st.s) / 115);
+        pi++;
+      }
+    }
+  }
+  for (; pi < PIT_MAX; pi++) hide(I_PIT + pi);
+  if (st.inPit) for (let k = 0; k < 3; k++) {
+    const pit = pits.find(p => st.s >= p.s0 && st.s <= p.s1);
+    const Fw = frame(st.s + Math.random() * 8 - 1);
+    beams.push({ from: tubePoint(Fw, (pit ? pit.a : st.a) + (Math.random() - 0.5) * 1.1, RAD - 0.3), t0: now });
+  }
+  while (beams.length > BEAM_MAX) beams.shift();
+  for (let j = 0; j < BEAM_MAX; j++) {
+    const b = beams[j];
+    if (!b) { hide(I_BEAM + j); continue; }
+    const e = (now - b.t0) / 0.25;
+    if (e >= 1) { hide(I_BEAM + j); continue; }
+    put(I_BEAM + j, add(mul(b.from, 1 - e), mul(shipP, e)), X, Fs.T, Z, 0.22 * (1 - 0.5 * e));
+    aGlow[I_BEAM + j] = 1.6;
   }
   mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true;
 
@@ -531,7 +623,8 @@ function loop() {
   if (TEST) { // auto-pilot for headless tests: steer toward the next obstacle's safe line
     const o = obstacles.filter(o => !o.passed).sort((a, b) => a.s - b.s)[0];
     const nx = plan.slice(planIdx).find(e => e.type === 'obs');
-    const tgt = o ? o.safe + o.spin * (now - o.born + (o.s - st.s) / st.v) : nx ? nx.safe : -Math.PI / 2;
+    const pnear = pits.find(p => p.s1 > st.s && p.s0 - st.s < 120);
+    const tgt = pnear ? pnear.a : o ? o.safe + o.spin * (now - o.born + (o.s - st.s) / st.v) : nx ? nx.safe : -Math.PI / 2;
     inp.steer = qs.get('test') === 'right' ? 1 : clamp(wrap(tgt - st.a) * 3, -1, 1);
     inp.boost = Math.sin(now * 0.7) > 0.6;
   }
@@ -547,7 +640,8 @@ function loop() {
   $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`;
   $('dist').textContent = `${Math.round(st.s)} m`;
   $('fps').textContent = `${fpsShow} fps`;
-  $('speedo').textContent = `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}`;
+  const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
+  $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}`;
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('flash').style.opacity = st.flash * 0.35;
   comboTimer -= dt; if (comboTimer < 0) $('combo').style.opacity = 0;
@@ -555,4 +649,4 @@ function loop() {
 resetState();
 if (TEST) startSong(songs[sel]);
 loop();
-window.__ctr = { rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, obstacles, plan: () => plan };
+window.__ctr = { pits, shipCubes: () => st.att.filter(Boolean).length, rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, obstacles, plan: () => plan };
