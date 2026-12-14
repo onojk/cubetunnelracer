@@ -9,6 +9,12 @@ const OBS_MAX = 1000, PK_MAX = 90, TRAIL_MAX = 90, DEBRIS_MAX = 220;
 const PHYS_DT = 1 / 120, LEAD = 2.2;
 const qs = new URLSearchParams(location.search);
 const TEST = qs.has('test');            // headless test mode: no audio, synthetic beats, auto-steer
+// replays: ?rec logs your inputs per physics tick (cheap, so the game keeps full speed); ?film=replays/x.json re-renders
+// that exact race frame by frame on a virtual clock (film.mjs screenshots each frame) -- smooth 60 fps footage on any machine
+const REC = qs.has('rec'), FILM = qs.get('film');
+const TICKED = REC || !!FILM;
+let simSeed = 1;                        // gameplay randomness (rivals, obstacle cubes) comes from this seeded stream only
+function simRand() { simSeed = (simSeed + 0x6D2B79F5) | 0; let t = simSeed; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }
 
 // ------------------------------------------------------------------ renderer + scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -238,16 +244,27 @@ function syntheticSong(dur = 90) {        // test mode: 128 BPM grid with a buil
   return { onsets: pk, strengths: st, intensity: I };
 }
 
+let filmBass = null;
+function bassEnvelope(buf) {   // ~375-1900 Hz band energy per 1/60 s, roughly what the live analyser's bins 1-5 see
+  const x = buf.getChannelData(0), sr = buf.sampleRate, hop = Math.round(sr / 60), out = new Float32Array(Math.ceil(x.length / hop));
+  const ah = Math.exp(-2 * Math.PI * 375 / sr), al = 1 - Math.exp(-2 * Math.PI * 1900 / sr);
+  let lp = 0, hpIn = 0, hp = 0, acc = 0;
+  for (let i = 0; i < x.length; i++) { lp += al * (x[i] - lp); hp = ah * (hp + lp - hpIn); hpIn = lp; acc += hp * hp; if ((i + 1) % hop === 0) { out[(i + 1) / hop - 1] = Math.sqrt(acc / hop); acc = 0; } }
+  return out;
+}
 let bassMax = 1e-3; const fbuf = new Uint8Array(64);
 function liveBass() {
+  if (FILM && filmBass) { const b = filmBass[Math.max(0, Math.min(filmBass.length - 1, Math.round(filmT * 60)))]; bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax); }
   if (!analyser) return TEST ? 0.5 + 0.5 * Math.sin(perfNow() * 8) : 0;
   analyser.getByteFrequencyData(fbuf);
   let b = 0; for (let i = 1; i < 6; i++) b += fbuf[i];
   bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax);
 }
-const perfNow = () => performance.now() / 1000;
+let vClock = null;
+const perfNow = () => vClock != null ? vClock : performance.now() / 1000;
 let testT0 = 0, pausedAt = 0;
-const songTime = () => TEST ? perfNow() - testT0 : (actx ? actx.currentTime - t0 : 0);
+let filmT = 0;
+const songTime = () => FILM ? filmT : TEST ? perfNow() - testT0 : (actx ? actx.currentTime - t0 : 0);
 
 // ------------------------------------------------------------------ event plan (obstacles + pickup trails) from the beat map
 let plan = [], planIdx = 0;
@@ -333,7 +350,7 @@ function spawn(ev, now) {
     for (let j = 0; j < n; j++) {
       if (!obsFree.length) break;
       const off = -hw + (j + 0.5) * (2 * hw / n);
-      cubes.push({ i: obsFree.pop(), off, c, r, hwc: hw / n, alive: true, spin: [Math.random() * 6 - 3, Math.random() * 6 - 3], fly: Math.random() });
+      cubes.push({ i: obsFree.pop(), off, c, r, hwc: hw / n, alive: true, spin: [simRand() * 6 - 3, simRand() * 6 - 3], fly: simRand() });
     }
   }
   obstacles.push({ s, safe: ev.safe, arcs: ev.arcs.map(x => [...x]), spin: ev.spin, born: now, cubes, smashed: -1, passed: false });
@@ -459,10 +476,10 @@ function resetRivals() {
   rivals.length = 0;
   for (let i = 0; i < RIV_N; i++) {
     const contender = i < 3, kind = contender ? 'contender' : (i % 3 === 0 ? 'blocker' : 'straggler');
-    rivals.push({ i, kind, s: contender ? 40 + i * 9 : 6 + Math.random() * 70, a: -Math.PI / 2 + (Math.random() - 0.5) * 2.4, w: 0, v: 22,
-      skill: contender ? 0.88 + 0.04 * i : 0.35 + Math.random() * 0.3, pace: contender ? 1.17 + 0.04 * i : 0.72 + Math.random() * 0.16,
-      att: Array(RCN).fill(true), braking: 0, wob: Math.random() * 6, hitT: -9, lastS: 0 });
-    for (let k = 0; k < RCN; k++) aTile[I_RIV + i * RCN + k] = Math.floor(Math.random() * ATLAS.tiles / 6);
+    rivals.push({ i, kind, s: contender ? 40 + i * 9 : 6 + simRand() * 70, a: -Math.PI / 2 + (simRand() - 0.5) * 2.4, w: 0, v: 22,
+      skill: contender ? 0.88 + 0.04 * i : 0.35 + simRand() * 0.3, pace: contender ? 1.17 + 0.04 * i : 0.72 + simRand() * 0.16,
+      att: Array(RCN).fill(true), braking: 0, wob: simRand() * 6, hitT: -9, lastS: 0 });
+    for (let k = 0; k < RCN; k++) aTile[I_RIV + i * RCN + k] = Math.floor(simRand() * ATLAS.tiles / 6);
   }
   tileAttr.needsUpdate = true;
 }
@@ -680,6 +697,33 @@ function showCombo() { const el = document.getElementById('combo'); el.textConte
 // ------------------------------------------------------------------ draw everything for this frame
 let twPh = new Float32Array(N_WALL).map(() => Math.random() * 6.28), twF = new Float32Array(N_WALL).map(() => 1 + Math.random() * 4);
 let lastOnsetIdx = 0;
+// ship cubes break off / get beamed back in as energy changes
+function syncAtt(now) {
+  const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-(st.w + st.pitchV) * 0.1, -0.85, 0.85);
+  let X0 = cross(Fs.T, Rs), Z0 = mul(Rs, -1);
+  const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
+  const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
+  const dmg = 1 - st.energy / 100;
+  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 85))));
+  const cellPos = (j) => { const [lx, ly, lz] = SHIP_CELLS[j]; return add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz)); };
+  let have = st.att.filter(Boolean).length;
+  for (const j of DETACH_ORDER) {               // break off: outer cubes first, tumbling away behind
+    if (have <= want) break;
+    if (!st.att[j]) continue;
+    st.att[j] = false; have--;
+    const out = norm(add(mul(X, SHIP_CELLS[j][0] || (Math.random() - 0.5)), mul(Z, 0.6 + Math.random())));
+    const sp = st.dead ? 9 + Math.random() * 8 : 3 + Math.random() * 3;
+    shed(cellPos(j), aTile[I_SHIP + j], add(mul(out, sp), mul(Fs.T, st.dead ? Math.random() * 8 - 4 : -6 - Math.random() * 6)), 0.42);
+  }
+  for (const j of [...DETACH_ORDER].reverse()) { // repair: inner cubes come back first, beamed in from the pit wall
+    if (have >= want || st.dead) break;
+    if (st.att[j]) continue;
+    st.att[j] = true; have++;
+    const pit = pits.find(p => st.s >= p.s0 - 5 && st.s <= p.s1 + 5);
+    const Fw = frame(st.s + 4 + Math.random() * 6);
+    st.reat[j] = { t0: now, from: tubePoint(Fw, (pit ? pit.a : st.a) + (Math.random() - 0.5) * 1.2, RAD - 0.3) };
+  }
+}
 function draw(now, dt) {
   const bass = liveBass();
   while (lastOnsetIdx < onsets.length - 1 && onsets[lastOnsetIdx + 1] <= now) lastOnsetIdx++;
@@ -771,22 +815,7 @@ function draw(now, dt) {
   const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 85))));
   let have = st.att.filter(Boolean).length;
   const cellPos = (j) => { const [lx, ly, lz] = SHIP_CELLS[j]; return add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz)); };
-  for (const j of DETACH_ORDER) {               // break off: outer cubes first, tumbling away behind
-    if (have <= want) break;
-    if (!st.att[j]) continue;
-    st.att[j] = false; have--;
-    const out = norm(add(mul(X, SHIP_CELLS[j][0] || (Math.random() - 0.5)), mul(Z, 0.6 + Math.random())));
-    const sp = st.dead ? 9 + Math.random() * 8 : 3 + Math.random() * 3;
-    shed(cellPos(j), aTile[I_SHIP + j], add(mul(out, sp), mul(Fs.T, st.dead ? Math.random() * 8 - 4 : -6 - Math.random() * 6)), 0.42);
-  }
-  for (const j of [...DETACH_ORDER].reverse()) { // repair: inner cubes come back first, beamed in from the pit wall
-    if (have >= want || st.dead) break;
-    if (st.att[j]) continue;
-    st.att[j] = true; have++;
-    const pit = pits.find(p => st.s >= p.s0 - 5 && st.s <= p.s1 + 5);
-    const Fw = frame(st.s + 4 + Math.random() * 6);
-    st.reat[j] = { t0: now, from: tubePoint(Fw, (pit ? pit.a : st.a) + (Math.random() - 0.5) * 1.2, RAD - 0.3) };
-  }
+  syncAtt(now);
   const jit = dmg > 0.35 ? (dmg - 0.35) * 0.22 : 0;
   SHIP_CELLS.forEach((_, j) => {
     if (!st.att[j]) { hide(I_SHIP + j); return; }
@@ -973,7 +1002,9 @@ async function startSong(song) {
   let h = 0; for (const ch of song.title + song.album) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
   TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
+  simSeed = FILM ? REPLAY.seed : (Math.random() * 2 ** 31) | 0; recSeed = simSeed;
   plan = makePlan(h); resetState();
+  simT = 0; tickN = 0; recLog = []; recRun = null; filmT = 0; recChecks = []; filmIdx = 0; filmRun = 0;
   darkZones = [];
   const pitTs = plan.filter(e => e.type === 'pit').map(e => e.t);
   for (let t = 16; t < songDur - 14; t += 1) {
@@ -984,7 +1015,8 @@ async function startSong(song) {
   }
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
   END_CELLS.forEach(c => { c.v = null; });
-  if (!TEST && song.path) {
+  if (FILM && songBuf && song.path) filmBass = bassEnvelope(songBuf);
+  if (!TEST && !FILM && song.path) {
     if (srcNode) try { srcNode.stop(); } catch (e) {}
     srcNode = actx.createBufferSource(); srcNode.buffer = songBuf;
     analyser = actx.createAnalyser(); analyser.fftSize = 128;
@@ -1045,6 +1077,8 @@ let showBoardUntil = 0, lastTyped = '';
 addEventListener('keydown', e => { if (state === 'entry' && /^[a-zA-Z0-9]$/.test(e.key)) lastTyped = e.key.toUpperCase(); });
 
 function finish(complete, why) {
+  if (FILM) { state = 'over'; return; }
+  if (REC) saveReplay(complete, why);
   state = 'over';
   if (complete && st.brokeAt != null) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
   if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
@@ -1088,7 +1122,10 @@ function updateEnv() {
 // ------------------------------------------------------------------ main loop
 let prevT = perfNow(), acc = 0, fpsAcc = 0, fpsN = 0, fpsShow = 0;
 function loop() {
-  requestAnimationFrame(loop);
+  if (!FILM) requestAnimationFrame(loop);
+  frameBody();
+}
+function frameBody() {
   const tNow = perfNow(); let dt = Math.min(0.1, tNow - prevT); prevT = tNow;
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fpsShow = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
@@ -1113,7 +1150,7 @@ function loop() {
   if (state === 'loading') { draw(tNow, dt); renderer.render(scene, camera); return; }
   if (inp.pause) { togglePause(); }
   if (state === 'paused') { renderer.render(scene, camera); return; }
-  const now = songTime();
+  let now = songTime();
   if (TEST) { // auto-pilot for headless tests: steer toward the next obstacle's safe line
     const o = obstacles.filter(o => !o.passed).sort((a, b) => a.s - b.s)[0];
     const nx = plan.slice(planIdx).find(e => e.type === 'obs');
@@ -1124,9 +1161,25 @@ function loop() {
     if ((st.dark > 0.2) !== st.lights) inp.lights = true;
     if (Math.floor(now * 4) % 2) inp.fire = true;
   }
-  while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
-  acc += dt;
-  while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
+  if (TICKED) {                      // fixed 120 Hz ticks on song time, one logged input per tick
+    let first = true;
+    while (simT + PHYS_DT <= now) {
+      simT += PHYS_DT;
+      const ti = FILM ? filmInput() : recInput(inp, first); first = false; tickN++;
+      while (planIdx < plan.length && plan[planIdx].t - LEAD <= simT) spawn(plan[planIdx++], simT);
+      step(ti, simT, PHYS_DT); syncAtt(simT);
+      if (tickN % 600 === 0) {         // checkpoints: the film compares itself against these to prove it's the same race
+        const ck = [tickN, Math.round(st.s * 1000), Math.round(st.score), Math.round(st.energy * 1000)];
+        if (REC) recChecks.push(ck);
+        else { const want = REPLAY.checks && REPLAY.checks.find(c => c[0] === tickN); if (want && want.join() !== ck.join()) filmDesync.push([want, ck]); }
+      }
+    }
+    now = simT;
+  } else {
+    while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
+    acc += dt;
+    while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
+  }
   draw(now, dt);
   updateEnv();
   renderer.render(scene, camera);
@@ -1147,7 +1200,7 @@ function loop() {
   drawPops();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
   else { $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
-  $('fps').textContent = `${fpsShow} fps`;
+  $('fps').textContent = FILM ? '' : `${fpsShow} fps`;
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
@@ -1160,7 +1213,46 @@ function loop() {
   $('flash').style.opacity = st.flash * 0.35;
   comboTimer -= dt; if (comboTimer < 0) $('combo').style.opacity = 0;
 }
+// ------------------------------------------------------------------ replays
+let recChecks = [], filmDesync = []; window.filmDesync = filmDesync;
+let simT = 0, tickN = 0, recLog = [], recRun = null, recSeed = 0, REPLAY = null, filmRun = 0, filmIdx = 0;
+const BITS = ['boost', 'brake', 'dashL', 'dashR', 'lights', 'fire'];
+function recInput(inp, first) {      // edges (dash, lights, fire) only on the first tick of a frame
+  const steer = Math.round(inp.steer * 1000) / 1000;
+  let bits = 0; BITS.forEach((k, i) => { if (inp[k] && (first || i < 2)) bits |= 1 << i; });
+  if (recRun && recRun[1] === steer && recRun[2] === bits) recRun[0]++; else { recRun = [1, steer, bits]; recLog.push(recRun); }
+  return unpackInput(steer, bits);
+}
+function unpackInput(steer, bits) { const o = { steer }; BITS.forEach((k, i) => { o[k] = !!(bits & (1 << i)); }); return o; }
+function filmInput() {
+  const L = REPLAY.inputs;
+  while (filmIdx < L.length && filmRun >= L[filmIdx][0]) { filmRun = 0; filmIdx++; }
+  if (filmIdx >= L.length) return unpackInput(0, 0);
+  filmRun++; return unpackInput(L[filmIdx][1], L[filmIdx][2]);
+}
+function saveReplay(complete, why) {
+  if (!curSong || !tickN) return;
+  const rp = { v: 1, song: { path: curSong.path, title: curSong.title, album: curSong.album }, mode, seed: recSeed, mirrors: MIRRORS, wall: WALL,
+    ticks: tickN, endT: simT, complete: !!complete, why: why || '', score: Math.round(st.score), finishT: st.finishT || null,
+    date: new Date().toISOString(), checks: recChecks, inputs: recLog };
+  const txt = JSON.stringify(rp);
+  try { localStorage.setItem('ctr_last_replay', txt); } catch (e) {}
+  fetch('replay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: txt })
+    .then(r => r.ok ? r.text() : Promise.reject(r.status)).then(n => { $('msg').innerHTML += `<br><span style="font-size:13px;opacity:.7">replay saved: ${n}</span>`; })
+    .catch(() => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+      a.download = `replay_${Date.now()}.json`; a.click(); });
+}
 resetState();
-if (TEST) startSong(songs[sel]);
-loop();
-window.__ctr = { pits, shipCubes: () => st.att.filter(Boolean).length, rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, obstacles, plan: () => plan };
+if (FILM) {
+  REPLAY = await (await fetch(FILM)).json();
+  mode = REPLAY.mode; MIRRORS = REPLAY.mirrors; WALL = REPLAY.wall; mat.uniforms.uWall.value = WALL;
+  const song = songs.find(x => x.path === REPLAY.song.path) || allSongs.find(x => x.path === REPLAY.song.path) || REPLAY.song;
+  vClock = 1000; await startSong(song);
+  // film.mjs calls this once per output frame: advance the virtual clock 1/60 s, simulate, render
+  window.filmFrame = () => { vClock += 1 / 60; filmT += 1 / 60; frameBody(); return { t: filmT, done: state !== 'play' || filmT > REPLAY.endT + 0.05 }; };
+  window.filmReady = true;
+} else {
+  if (TEST) startSong(songs[sel]);
+  loop();
+}
+window.__ctr = { pits, shipCubes: () => st.att.filter(Boolean).length, rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, finish: () => finish(false, 'test'), obstacles, plan: () => plan };
