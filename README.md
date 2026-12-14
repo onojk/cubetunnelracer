@@ -14,7 +14,9 @@ python3 make_assets.py     # builds atlas.jpg + songs.json from your art and mus
 ## Modes
 
 - **Survive the Song** — make it to the end of the track; score from distance, dodges and pickup combos.
-- **Time Trial** — race to the checkered finish line as fast as you can.
+- **Time Trial** — race to the end of the tunnel as fast as you can.
+
+Every tunnel ends in a solid checkered wall of art cubes: smash through it, the blocks spill and tumble past you, and START takes you to the next level (the next song's tunnel).
 
 Each song keeps its own top-10 table (fastest times / high scores) with arcade-style 3-letter initials.
 
@@ -26,17 +28,23 @@ Each song keeps its own top-10 table (fastest times / high scores) with arcade-s
 | Boost (costs energy) | Space | A |
 | Brake | Shift | B |
 | Turbo pitch (sideways kick with momentum — taps stack) | Q / E | L1 / R1 |
+| Headlights on / off | L | Y |
 | Pause / start | Esc / Enter | START |
 | Pick song · switch mode | ↑ ↓ · ← → | D-pad |
 | Controller setup (press-each-button) | C | — |
 | Wall brightness | - / = | — |
 | Instrumentals only / all songs | I | — |
+| Mirror blocks on / off | M | — |
 
 Any controller works: non-standard pads get a one-time setup screen, and the layout is saved.
 
 ## Damage and pit stops
 
-Hits knock real cubes off the ship — wing tips first — and a badly damaged ship shakes, flickers and sputters before it blows apart into its blocks. Fly along a green **pit** runway to beam energy in and rebuild the ship cube by cube.
+Some stretches of the course go **dark** — hit the headlight button and the ship's nose throws a white beam; you race inside your own light.
+
+Patches of the tunnel wall are **mirror blocks** that reflect the live tunnel around them — fly over one and you see the underside of your ship.
+
+Hits knock real cubes off the ship — wing tips first — and the back of the ship tints red as it breaks, and a badly damaged ship shakes, flickers and sputters before it blows apart into its blocks. Fly along a green **pit** runway to beam energy in and rebuild the ship cube by cube.
 
 ## Your own art and music
 

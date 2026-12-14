@@ -45,9 +45,15 @@ const SHIP_CELLS = [];
   SHIP_CELLS.push([0, -c, c], [0, -2 * c, c], [0, c, c * 0.9]);
   for (const s of [-1, 1]) SHIP_CELLS.push([s * c, -2 * c, 0]);
 }
-const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = 2 * NA;
+const END_CELLS = [];
+for (const layer of [0, 1]) for (const [ri, rr] of [0, 1.05, 2.1, 3.15, 4.2, 5.0].entries()) {
+  const n = rr === 0 ? 1 : Math.round(2 * Math.PI * rr / 1.0);
+  for (let k = 0; k < n; k++) END_CELLS.push({ layer, ri, rr, ang: k * 2 * Math.PI / n + layer * 0.3, k });
+}
+const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CELLS.length;
 const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, N_ALL = I_FIN + FIN_MAX;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
+const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
   const r = ([x, y, z]) => Math.abs(x) * 1.4 + Math.abs(y - 0.7) * 0.5 + Math.abs(z) * 1.2;
   return r(SHIP_CELLS[j]) - r(SHIP_CELLS[i]);
@@ -55,6 +61,7 @@ const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
 
 const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3), aWall = new Float32Array(N_ALL);
 for (let i = 0; i < N_WALL; i++) aWall[i] = 1;
+const aMirror = new Float32Array(N_ALL);
 for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
 const setTint = (a, b, rgb) => { for (let i = a; i < b; i++) aTint.set(rgb, i * 3); };
 setTint(I_OBS, I_PK, [1.25, 0.38, 0.16]);      // obstacles burn warm
@@ -68,16 +75,26 @@ const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage
 geo.setAttribute('aTile', tileAttr);
 const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aGlow', glowAttr);
-geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(aTint, 3));
+const tintAttr = new THREE.InstancedBufferAttribute(aTint, 3); tintAttr.setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('aTint', tintAttr);
 geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(aWall, 1));
+const mirrorAttr = new THREE.InstancedBufferAttribute(aMirror, 1); mirrorAttr.setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('aMirror', mirrorAttr);
+let MIRRORS = localStorage.getItem('ctr_mirrors') !== 'off';
+// two reflection targets that take turns: draw into one while the mirrors read the other (no feedback loop)
+const envRTs = [0, 1].map(() => new THREE.WebGLCubeRenderTarget(160, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }));
+const envRT = envRTs[0];
+const cubeCam = new THREE.CubeCamera(0.08, 300, envRTs[1]); scene.add(cubeCam);
+let envFlip = 1;
 let WALL = +(localStorage.getItem('ctr_wall') || 0.5);
 
 const mat = new THREE.ShaderMaterial({
   uniforms: { map: { value: tex }, uGrid: { value: ATLAS.grid }, uTiles: { value: ATLAS.tiles },
-              uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 }, uWall: { value: 0.5 } },
+              uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 }, uWall: { value: 0.5 }, uEnv: { value: envRT.texture },
+              uDark: { value: 0 }, uLamp: { value: 0 }, uLampPos: { value: new THREE.Vector3() }, uLampDir: { value: new THREE.Vector3(0, 1, 0) } },
   vertexShader: /* glsl */`
-    attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint; attribute float aWall;
-    uniform float uWall; varying float vDim;
+    attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint; attribute float aWall; attribute float aMirror;
+    uniform float uWall; varying float vDim; varying float vMirror; varying float vWallF;
     uniform float uGrid; uniform float uTiles;
     varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint;
     void main() {
@@ -89,20 +106,33 @@ const mat = new THREE.ShaderMaterial({
       mat4 m = modelMatrix * instanceMatrix;
       vec4 w = m * vec4(position, 1.0);
       vW = w.xyz; vN = normalize(mat3(m) * normal);
-      vGlow = aGlow; vTint = aTint; vDim = mix(1.0, uWall, aWall);
+      vGlow = aGlow; vTint = aTint; vDim = mix(1.0, uWall, aWall); vMirror = aMirror; vWallF = aWall;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */`
-    uniform sampler2D map; uniform vec3 uFog; uniform float uDensity; uniform float uFlash;
-    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint; varying float vDim;
+    uniform samplerCube uEnv; uniform sampler2D map; uniform vec3 uFog;
+    uniform float uDark; uniform float uLamp; uniform vec3 uLampPos; uniform vec3 uLampDir; uniform float uDensity; uniform float uFlash;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint; varying float vDim; varying float vMirror; varying float vWallF;
     void main() {
       vec3 tx = texture2D(map, vUv).rgb;
       vec3 v = cameraPosition - vW; float d = length(v); v /= d;
       float lit = 0.11 + 0.42 * abs(dot(normalize(vN), v));
-      vec3 c = tx * lit + tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22;
+      float dk = mix(1.0, 0.05, uDark), gk = mix(1.0, mix(1.0, 0.1, uDark), vWallF);
+      vec3 c = tx * lit * dk + (tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22) * gk;
+      // headlamp: a white cone from the ship's nose
+      vec3 Lv = vW - uLampPos; float ld = length(Lv); Lv /= max(ld, 1e-3);
+      float cone = smoothstep(0.82, 0.96, dot(Lv, uLampDir));
+      float lamp = uLamp * cone / (1.0 + ld * ld * 0.0035) * (0.35 + 0.65 * abs(dot(normalize(vN), Lv)));
+      c += tx * lamp * 1.7 + vec3(lamp * 0.05);
       c *= vDim;
+      if (vMirror > 0.5) {                     // mirror cube: reflect the live tunnel around it
+        vec3 n = normalize(vN), r = reflect(-v, n);
+        vec3 env = textureCube(uEnv, r).rgb;
+        float fr = pow(1.0 - abs(dot(n, v)), 3.0);
+        c = env * 0.92 + vec3(0.03, 0.035, 0.05) + fr * 0.25 + tx * 0.06;
+      }
       float fog = 1.0 - exp(-d * uDensity);
-      c = mix(c, uFog, clamp(fog, 0.0, 1.0));
+      c = mix(c, uFog * dk, clamp(fog, 0.0, 1.0));
       c = mix(c, vec3(1.0, 0.16, 0.3), uFlash);
       gl_FragColor = vec4(c, 1.0);
     }`,
@@ -253,7 +283,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0;
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -266,6 +296,7 @@ const trail = Array.from({ length: TRAIL_MAX }, () => ({ p: [0, 0, -9999], t: -9
 
 function spawn(ev, now) {
   const s = st.s + st.v * (ev.t - now);
+  if (s > FINISH - 6) return;
   if (ev.type === 'pit') { pits.push({ s0: s, s1: s + st.v * ev.dur * 1.05, a: ev.a }); return; }
   if (ev.type === 'pk') {
     const slot = pickups.length < PK_MAX ? pickups.length : -1; if (slot < 0) return;
@@ -287,10 +318,10 @@ function spawn(ev, now) {
 
 // ------------------------------------------------------------------ input (keyboard + any gamepad, with a press-each-button setup)
 // a binding is {b: buttonIndex} or {a: axisIndex, v: valueWhenPressed}; works for D-pads reported as hats or POV axes
-const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR'];
+const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR', 'lights'];
 const ACTION_NAMES = { start: 'START', up: 'D-pad UP', down: 'D-pad DOWN', left: 'D-pad LEFT', right: 'D-pad RIGHT',
-  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'DASH LEFT (L1)', dashR: 'DASH RIGHT (R1)' };
-const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 } };
+  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'TURBO PITCH LEFT (L1)', dashR: 'TURBO PITCH RIGHT (R1)', lights: 'HEADLIGHTS (Y)' };
+const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 }, lights: { b: 3 } };
 let BIND = null;
 try { BIND = JSON.parse(localStorage.getItem('ctr_bind') || 'null'); } catch (e) {}
 const keys = new Set(); const pressed = new Set();
@@ -333,7 +364,7 @@ function stepSetup(gp) {
 }
 function readInput() {
   const gp = getPad();
-  const B = BIND || BIND_STD;
+  const B = BIND ? Object.assign({}, BIND_STD, BIND) : BIND_STD;
   const h = {}, e = {};
   for (const a of ACTIONS) { h[a] = held(gp, B[a]); e[a] = h[a] && !prevAct[a]; prevAct[a] = h[a]; }
   const ax = gp ? (gp.axes[0] || 0) : 0;
@@ -349,14 +380,15 @@ function readInput() {
     up: pressed.has('ArrowUp') || e.up, down: pressed.has('ArrowDown') || e.down,
     left: pressed.has('ArrowLeft') || e.left, right: pressed.has('ArrowRight') || e.right,
     ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
-    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'),
-    dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'),
+    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights,
+    dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
   };
   pressed.clear();
   return inp;
 }
 function adjustWall(inp) {
+  if (inp.mirrors) { MIRRORS = !MIRRORS; localStorage.setItem('ctr_mirrors', MIRRORS ? 'on' : 'off'); $('msg').textContent = 'mirror blocks ' + (MIRRORS ? 'on' : 'off'); }
   if (!inp.dimDown && !inp.dimUp) return;
   WALL = clamp(Math.round((WALL + (inp.dimUp ? 0.1 : -0.1)) * 10) / 10, 0.1, 1.2);
   mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL);
@@ -367,6 +399,7 @@ function adjustWall(inp) {
 function step(inp, now, dt) {
   const prog = clamp(now / songDur), I = intensityAt(now);
   const vBase = 32 + 20 * prog + 14 * I;
+  if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; }
   st.boosting = inp.boost && st.energy > 4 && !st.dead;
   let target = vBase * (st.boosting ? 1.65 : 1) * (inp.brake ? 0.55 : 1);
   if (st.dead) target = 0;
@@ -398,7 +431,7 @@ function step(inp, now, dt) {
     let hit = false;
     for (const [c, hw] of o.arcs) if (Math.abs(wrap(st.a - (c + o.spin * tl))) < hw + SHIP_HALF) hit = true;
     if (hit && st.inv === 0 && !st.dead) {
-      st.energy -= 22; st.v *= 0.5; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
+      st.energy -= 22; st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
       o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8);
     } else if (!hit) { st.score += 50 * st.combo; }
   }
@@ -443,7 +476,7 @@ function draw(now, dt) {
   for (let r = 0; r < NR; r++) {          // hot loop: no allocations, writes straight into the instance arrays
     const s = ((r * SP - base) % LEN + LEN) % LEN + base;
     const F = frame(s), C = F.C, T = F.T, N1 = F.N1, N2 = F.N2;
-    const ahead = s - st.s, grow = clamp((LEN - BEHIND - ahead) / 10) * SP * 0.97;
+    const ahead = s - st.s, grow = (s > FINISH + 2.2 ? 0 : clamp((LEN - BEHIND - ahead) / 10)) * SP * 0.97;
     const wave = Math.exp(-(((ahead - sinceBeat * 160) / 4) ** 2)) * (0.4 + 0.6 * bass);
     const far = clamp(1.2 - ahead / 110), g0 = 0.06 + 0.8 * wave + 0.12 * pulse;
     for (let k = 0; k < NA; k++) {
@@ -457,6 +490,7 @@ function draw(now, dt) {
       M[o + 12] = C[0] + Rx * RAD; M[o + 13] = C[1] + Ry * RAD; M[o + 14] = C[2] + Rz * RAD; M[o + 15] = 1;
       const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.5 : 0;
       aGlow[i] = Math.min(1, g0 + tw) * far;
+      aMirror[i] = MIRRORS && Math.sin(s * 0.07 + 1.3 * Math.sin(s * 0.013)) * Math.cos(a * 2 + s * 0.031) > 0.55 ? 1 : 0;
     }
   }
   // ---- obstacles: fly in out of the wall, sit, smash
@@ -532,6 +566,10 @@ function draw(now, dt) {
     }
     put(I_SHIP + j, p, X, Fs.T, Z, 0.42);
     aGlow[I_SHIP + j] = g;
+    // damage tint: the back half of the ship (the side facing you) reddens as it breaks, and flashes red on each hit
+    const rear = SHIP_CELLS[j][1] <= 0.01, hitF = Math.exp(-(now - st.hitAt) * 6);
+    const r = clamp((rear ? clamp((dmg - 0.15) / 0.6) : 0) + hitF * (rear ? 1 : 0.5));
+    aTint[(I_SHIP + j) * 3] = lerp(1.35, 1.7, r); aTint[(I_SHIP + j) * 3 + 1] = lerp(1.3, 0.22, r); aTint[(I_SHIP + j) * 3 + 2] = lerp(1.2, 0.18, r);
   });
   // ---- engine trail (left behind in world space)
   if (!st.dead && Math.abs(st.pitchV) > 2) for (let k = 0; k < 2; k++) {
@@ -591,18 +629,44 @@ function draw(now, dt) {
     put(I_BEAM + j, add(mul(b.from, 1 - e), mul(shipP, e)), X, Fs.T, Z, 0.22 * (1 - 0.5 * e));
     aGlow[I_BEAM + j] = 1.6;
   }
-  // ---- time-trial finish line: two checkered rings of art cubes
-  if (mode === 'trial' && FINISH - st.s < 115 && FINISH - st.s > -8) {
-    for (let ring = 0; ring < 2; ring++) {
-      const F = frame(FINISH + ring * SP);
-      for (let k = 0; k < NA; k++) {
-        const a = k * 2 * Math.PI / NA, R = radial(F, a);
-        put(I_FIN + ring * NA + k, add(F.C, mul(R, RAD - 0.6)), cross(F.T, R), F.T, mul(R, -1), SP * 0.9);
-        aGlow[I_FIN + ring * NA + k] = ((k + ring) % 2) ? 1.5 : 0.05;
+  // ---- the END of the tunnel: a solid checkered wall of art cubes you smash through
+  if (FINISH < 1e8 && FINISH - st.s < 130) {
+    END_CELLS.forEach((c, j) => {
+      const F = frame(FINISH + c.layer * SP), R = radial(F, c.ang);
+      const X = cross(F.T, R);
+      if (st.brokeAt == null) {
+        put(I_FIN + j, add(F.C, mul(R, c.rr)), X, F.T, mul(R, -1), SP * 0.98);
+        aGlow[I_FIN + j] = ((c.ri + c.k + c.layer) % 2 ? 1.25 : 0.12) + 0.3 * pulse;
+        return;
       }
-    }
+      if (!c.v) {   // the moment of impact: every block gets flung forward and out, tumbling
+        c.p0 = add(F.C, mul(R, c.rr));
+        c.v = add(add(mul(F.T, st.v * (0.35 + Math.random() * 0.5) + Math.random() * 18), mul(R, 5 + Math.random() * 14)),
+                  [(Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 8]);
+        c.spin = [Math.random() * 10 - 5, Math.random() * 10 - 5];
+      }
+      const t = now - st.brokeAt, k = (1 - Math.exp(-t * 0.9)) / 0.9;
+      const p = add(c.p0, mul(c.v, k));
+      const a1 = c.spin[0] * t, a2 = c.spin[1] * t;
+      const Xd = norm(add(mul(X, Math.cos(a1)), mul(F.T, Math.sin(a1)))), Zd = norm(add(mul(R, -Math.cos(a2)), mul(cross(Xd, R), Math.sin(a2))));
+      put(I_FIN + j, p, Xd, cross(Zd, Xd), Zd, SP * 0.98 * clamp(1.2 - t / 3));
+      aGlow[I_FIN + j] = clamp(1.4 - t * 0.5) * ((c.ri + c.k) % 2 ? 1 : 0.4);
+    });
   } else for (let j = 0; j < FIN_MAX; j++) hide(I_FIN + j);
-  mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true;
+  // ---- darkness + headlamps
+  let dark = 0;
+  if (state === 'play') for (const [a, b] of darkZones) dark = Math.max(dark, clamp((now - a) / 1.2) * clamp((b - now) / 1.2));
+  st.dark = dark;
+  mat.uniforms.uDark.value = dark;
+  st.lampLvl = lerp(st.lampLvl || 0, st.lights && !st.dead ? 1 : 0, Math.min(1, dt * 14));
+  const lampOn = st.lampLvl * (dmg > 0.5 && Math.random() < (dmg - 0.5) * 0.4 ? 0.3 : 1);
+  const nose = add(shipP, mul(Fs.T, 1.9)), Fa = frame(st.s + 16);
+  mat.uniforms.uLamp.value = lampOn * 2.2;
+  mat.uniforms.uLampPos.value.set(...nose);
+  mat.uniforms.uLampDir.value.set(...norm(sub(tubePoint(Fa, st.a, RAD - 1.9), nose)));
+  if (lampOn > 0.05) for (const j of NOSE_CELLS) if (st.att[j]) { aGlow[I_SHIP + j] = 1.2 + 1.4 * lampOn; aTint.set([1.5, 1.5, 1.45], (I_SHIP + j) * 3); }
+  if (dark > 0.05) for (const o of obstacles) for (const c of o.cubes) aGlow[c.i] *= 1 - 0.6 * dark;
+  mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true; tintAttr.needsUpdate = true; mirrorAttr.needsUpdate = true;
 
   // ---- camera: behind and above the ship, "down" is the wall under the ship
   const camS = st.s - 4.8, Fc = frame(camS), Rc = radial(Fc, st.camA);
@@ -617,6 +681,7 @@ function draw(now, dt) {
 
 // ------------------------------------------------------------------ menu, loading, HUD
 const $ = (id) => document.getElementById(id);
+let darkZones = [];
 let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
@@ -660,14 +725,23 @@ async function startSong(song) {
   const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
   TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
   plan = makePlan(h); resetState();
+  darkZones = [];
+  const pitTs = plan.filter(e => e.type === 'pit').map(e => e.t);
+  for (let t = 16; t < songDur - 14; t += 1) {
+    const last = darkZones.length ? darkZones[darkZones.length - 1][1] : -1e9;
+    if (t - last < 30) continue;
+    if (pitTs.some(p => t > p - 12 && t < p + 6)) continue;
+    darkZones.push([t, t + 9]);
+  }
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
+  END_CELLS.forEach(c => { c.v = null; });
   if (!TEST && song.path) {
     if (srcNode) try { srcNode.stop(); } catch (e) {}
     srcNode = actx.createBufferSource(); srcNode.buffer = songBuf;
     analyser = actx.createAnalyser(); analyser.fftSize = 128;
     srcNode.connect(analyser); analyser.connect(actx.destination);
     await actx.resume(); t0 = actx.currentTime + 0.05; srcNode.start(t0);
-    srcNode.onended = () => { if (state === 'play') finish(mode !== 'trial', "TIME'S UP — the song ended"); };
+    srcNode.onended = () => { if (state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP — the song ended"); };
   }
   $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
   $('song').textContent = song.title;
@@ -712,7 +786,7 @@ function stepEntry(inp, typed) {
     const idx = Lb.findIndex(e => e.n === name && e.v === entry.v);
     state = 'over'; entry = null;
     $('songs').innerHTML = `<div class="song" style="text-align:center;opacity:.8">${curSong.title} — ${mode === 'trial' ? 'fastest times' : 'high scores'}</div>` + lbTable(Lb, idx);
-    $('msg').innerHTML = `saved — START / Enter = race again · D-pad = pick another song or mode`;
+    $('msg').innerHTML = `saved — START = ${songs[sel] !== curSong ? 'next level: ' + songs[sel].title : 'race again'} · D-pad = pick another song or mode`;
     showBoardUntil = perfNow() + 1e9;
     return;
   }
@@ -723,9 +797,12 @@ addEventListener('keydown', e => { if (state === 'entry' && /^[a-zA-Z0-9]$/.test
 
 function finish(complete, why) {
   state = 'over';
+  if (complete && st.brokeAt != null) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
   if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden'); renderMenu();
-  const tail = `<br><span style="font-size:14px;opacity:.8">START / Enter = race again · D-pad = pick another song or mode</span>`;
+  const nxt = complete && st.brokeAt != null ? songs[sel] : null;
+  const tail = nxt ? `<br><span style="font-size:14px;opacity:.8">LEVEL CLEAR — START = next level: ${nxt.title} · D-pad = pick another song or mode</span>`
+                   : `<br><span style="font-size:14px;opacity:.8">START / Enter = race again · D-pad = pick another song or mode</span>`;
   if (mode === 'trial') {
     if (complete) {
       const t = st.finishT, prev = +(localStorage.getItem(bestKey()) || 0), rec = !prev || t < prev;
@@ -749,6 +826,16 @@ function togglePause() {
   else if (state === 'paused') { state = 'play'; if (actx) actx.resume(); if (TEST) testT0 += perfNow() - pausedAt; $('menu').classList.add('hidden'); }
 }
 
+let envTick = 0;
+function updateEnv() {
+  if (!MIRRORS || (envTick++ & 1)) return;
+  // the eye sits just above the floor, under the ship: floor mirrors show the ship's underside flying over them
+  const F = frame(st.s + 0.4); cubeCam.position.set(...add(F.C, mul(radial(F, st.a), RAD - 0.55)));
+  cubeCam.renderTarget = envRTs[envFlip];
+  cubeCam.update(renderer, scene);
+  mat.uniforms.uEnv.value = envRTs[envFlip].texture;
+  envFlip ^= 1;
+}
 // ------------------------------------------------------------------ main loop
 let prevT = perfNow(), acc = 0, fpsAcc = 0, fpsN = 0, fpsShow = 0;
 function loop() {
@@ -767,12 +854,12 @@ function loop() {
     if (inp.up) { sel = (sel - 1 + songs.length) % songs.length; renderMenu(); }
     if (inp.down) { sel = (sel + 1) % songs.length; renderMenu(); }
     if (inp.rnd) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
-    if (inp.ok) startSong(state === 'over' && curSong ? (songs[sel] === curSong ? curSong : songs[sel]) : songs[sel]);
+    if (inp.ok) startSong(songs[sel]);
     if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'controller: ' + inp.padName + ' — C = set up buttons';
     // attract mode: keep flying the tunnel behind the menu
     if (!st.s && st.s !== 0) resetState();
     st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
-    draw(tNow, dt); renderer.render(scene, camera); return;
+    draw(tNow, dt); updateEnv(); renderer.render(scene, camera); return;
   }
   if (state === 'loading') { draw(tNow, dt); renderer.render(scene, camera); return; }
   if (inp.pause) { togglePause(); }
@@ -785,22 +872,32 @@ function loop() {
     const tgt = pnear ? pnear.a : o ? o.safe + o.spin * (now - o.born + (o.s - st.s) / st.v) : nx ? nx.safe : -Math.PI / 2;
     inp.steer = qs.get('test') === 'right' ? 1 : clamp(wrap(tgt - st.a) * 3, -1, 1);
     inp.boost = Math.sin(now * 0.7) > 0.6;
+    if ((st.dark > 0.2) !== st.lights) inp.lights = true;
   }
   while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
   acc += dt;
   while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
   draw(now, dt);
+  updateEnv();
   renderer.render(scene, camera);
   if (st.dead && now - st.deadAt > 1.6) finish(false);
-  if (TEST && now > songDur) finish(mode !== 'trial', "TIME'S UP");
-  if (mode === 'trial' && state === 'play' && st.s >= FINISH && !st.dead) { st.finishT = now; finish(true); }
+  if (TEST && now > songDur + 12 && state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP");
+  // survive mode: the end of the song is the end of the tunnel
+  if (mode !== 'trial' && FINISH > 1e8 && songDur - now < 2.6 && state === 'play' && !st.dead) FINISH = Math.round(st.s + st.v * Math.max(0.8, songDur - now));
+  if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
+    st.brokeAt = now; st.finishT = now; st.inv = 9; st.shake = 1.0; st.flash = 0.25;
+    burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
+    $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
+  }
+  if (st.brokeAt != null && now - st.brokeAt > 2.4 && state === 'play') finish(true);
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
   else { $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
   $('fps').textContent = `${fpsShow} fps`;
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
-  $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}`;
+  $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
+  if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('flash').style.opacity = st.flash * 0.35;
   comboTimer -= dt; if (comboTimer < 0) $('combo').style.opacity = 0;
