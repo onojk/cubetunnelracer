@@ -80,7 +80,7 @@ geo.setAttribute('aTint', tintAttr);
 geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(aWall, 1));
 const mirrorAttr = new THREE.InstancedBufferAttribute(aMirror, 1); mirrorAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aMirror', mirrorAttr);
-let MIRRORS = localStorage.getItem('ctr_mirrors') !== 'off';
+let MIRRORS = localStorage.getItem('ctr_mirrors') !== 'off' && !qs.has('nomirror');
 // two reflection targets that take turns: draw into one while the mirrors read the other (no feedback loop)
 const envRTs = [0, 1].map(() => new THREE.WebGLCubeRenderTarget(160, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }));
 const envRT = envRTs[0];
@@ -129,7 +129,7 @@ const mat = new THREE.ShaderMaterial({
         vec3 n = normalize(vN), r = reflect(-v, n);
         vec3 env = textureCube(uEnv, r).rgb;
         float fr = pow(1.0 - abs(dot(n, v)), 3.0);
-        c = env * 0.92 + vec3(0.03, 0.035, 0.05) + fr * 0.25 + tx * 0.06;
+        c = env * 0.5 + vec3(0.02, 0.025, 0.035) + fr * 0.16 + tx * 0.05;
       }
       float fog = 1.0 - exp(-d * uDensity);
       c = mix(c, uFog * dk, clamp(fog, 0.0, 1.0));
@@ -283,7 +283,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0;
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -400,12 +400,19 @@ function step(inp, now, dt) {
   const prog = clamp(now / songDur), I = intensityAt(now);
   const vBase = 32 + 20 * prog + 14 * I;
   if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; }
-  st.boosting = inp.boost && st.energy > 4 && !st.dead;
-  let target = vBase * (st.boosting ? 1.65 : 1) * (inp.brake ? 0.55 : 1);
+  if (st.turbo <= 0) st.turboLock = true;
+  if (st.turboLock && st.turbo >= 60) st.turboLock = false;
+  const wasBoosting = st.boosting;
+  st.boosting = inp.boost && !st.turboLock && st.turbo > 0 && !st.dead;
+  // patience pays: the meter overcharges past 100% (slowly) up to 200%; a burn lit from an overcharge is stronger and lasts longer
+  if (st.boosting && !wasBoosting) st.burnPow = 1 + clamp((st.turbo - 100) / 100);
+  st.turbo = clamp(st.turbo + (st.boosting ? -33 : st.turbo < 100 ? 12 : 5) * dt, 0, 200);
+  st.heat = st.boosting ? Math.min(1, st.heat + dt * 6) : Math.max(0, st.heat - dt * 2.2);   // afterburn glow quiets over ~0.5 s
+  let target = vBase * (st.boosting ? 1.6 + 0.5 * (st.burnPow - 1) : 1) * (inp.brake ? 0.55 : 1);
   if (st.dead) target = 0;
   st.v += (target - st.v) * Math.min(1, dt * (st.boosting ? 2.4 : 1.7));
   st.inPit = !st.dead && pits.some(p => st.s >= p.s0 && st.s <= p.s1 && Math.abs(wrap(st.a - p.a)) < 0.6);
-  st.energy = clamp(st.energy + (st.boosting ? -14 : 1.2) * dt + (st.inPit ? 42 * dt : 0), 0, 100);
+  st.energy = clamp(st.energy + 1.2 * dt + (st.inPit ? 42 * dt : 0), 0, 100);
   // steering: right on the stick moves the ship right on screen (increasing angle -- verified in the headless test)
   const om = 3.7 * (0.9 + 0.25 * clamp((st.v - 30) / 40));
   st.w += (inp.steer * om - st.w) * Math.min(1, dt * 30);
@@ -573,23 +580,35 @@ function draw(now, dt) {
     // damage tint: the back half of the ship (the side facing you) reddens as it breaks, and flashes red on each hit
     const rear = SHIP_CELLS[j][1] <= 0.01, hitF = Math.exp(-(now - st.hitAt) * 6);
     const r = clamp((rear ? clamp((dmg - 0.15) / 0.6) : 0) + hitF * (rear ? 1 : 0.5));
-    aTint[(I_SHIP + j) * 3] = lerp(1.35, 1.7, r); aTint[(I_SHIP + j) * 3 + 1] = lerp(1.3, 0.22, r); aTint[(I_SHIP + j) * 3 + 2] = lerp(1.2, 0.18, r);
+    let tr = lerp(1.35, 1.7, r), tg = lerp(1.3, 0.22, r), tb = lerp(1.2, 0.18, r);
+    const hb = rear ? st.heat * (SHIP_CELLS[j][1] < -0.2 ? 1 : 0.6) : 0;     // afterburn: rear cubes go white-hot orange
+    if (hb > 0) { tr = lerp(tr, 1.75, hb); tg = lerp(tg, 0.62, hb); tb = lerp(tb, 0.16, hb); aGlow[I_SHIP + j] = 0.55 + 0.45 * hb; }
+    aTint[(I_SHIP + j) * 3] = tr; aTint[(I_SHIP + j) * 3 + 1] = tg; aTint[(I_SHIP + j) * 3 + 2] = tb;
   });
   // ---- engine trail (left behind in world space)
   if (!st.dead && Math.abs(st.pitchV) > 2) for (let k = 0; k < 2; k++) {
     const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
-    t.p = add(shipP, mul(X, (Math.random() - 0.5) * 1.2)); t.t = now; t.big = true;
+    t.p = add(shipP, mul(X, (Math.random() - 0.5) * 1.2)); t.t = now; t.big = true; t.burn = 0;
+  }
+  if (!st.dead && st.heat > 0.05) for (let k = 0; k < Math.round(1 + 4 * st.heat); k++) {
+    const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
+    t.p = add(add(shipP, mul(X, (Math.random() - 0.5) * 0.9)), add(mul(Fs.T, -1.0 - Math.random() * 0.6), mul(Z, (Math.random() - 0.5) * 0.4)));
+    t.t = now; t.big = true; t.burn = st.heat; t.sup = st.burnPow > 1.3;
   }
   if (!st.dead) for (const sx of [-0.44, 0.44]) {
     if (Math.random() < dmg * 0.7) continue;
     const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
-    t.p = add(add(shipP, mul(X, sx)), mul(Fs.T, -1.1)); t.t = now; t.big = st.boosting;
+    t.p = add(add(shipP, mul(X, sx)), mul(Fs.T, -1.1)); t.t = now; t.big = false; t.burn = 0;
   }
   trail.forEach((t, j) => {
-    const age = now - t.t, life = t.big ? 0.5 : 0.3;
+    const age = now - t.t, life = t.burn ? 0.32 + 0.25 * t.burn : t.big ? 0.5 : 0.3;
     if (age > life) { hide(I_TRAIL + j); return; }
-    put(I_TRAIL + j, t.p, X, Fs.T, Z, (t.big ? 0.3 : 0.2) * (1 - age / life));
-    aGlow[I_TRAIL + j] = 1.2 * (1 - age / life);
+    const u = age / life;
+    put(I_TRAIL + j, t.burn ? add(t.p, mul(Fs.T, -age * 6)) : t.p, X, Fs.T, Z, (t.burn ? 0.22 + 0.32 * t.burn * (1 - u * 0.7) : t.big ? 0.3 : 0.2) * (1 - u));
+    aGlow[I_TRAIL + j] = (t.burn ? 0.9 + 0.7 * t.burn : 1.2) * (1 - u);
+    // flame colour: white-blue core when fresh, orange, then red as it cools
+    if (t.burn) { aTint.set(t.sup ? [lerp(0.9, 0.5, u), lerp(1.3, 0.7, u), lerp(1.9, 1.6, u)] : [lerp(1.8, 1.4, u), lerp(1.15, 0.28, u), lerp(0.55, 0.06, u)], (I_TRAIL + j) * 3); }
+    else aTint.set([1.0, 0.7, 0.35], (I_TRAIL + j) * 3);
   });
   // ---- debris
   for (let j = 0; j < DEBRIS_MAX; j++) {
@@ -678,7 +697,7 @@ function draw(now, dt) {
   const cp = add(add(Fc.C, mul(Rc, RAD - 3.25)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
   const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA + wrap(st.a - st.camA) * 0.45), RAD - 2.6));
   camera.position.set(...cp); camera.up.set(...mul(Rc, -1)); camera.lookAt(...look);
-  const fovT = 70 + 30 * clamp((st.v - 28) / 55) + (st.boosting ? 7 : 0);
+  const fovT = 70 + 30 * clamp((st.v - 28) / 55) + 8 * st.heat;
   st.fov += (fovT - st.fov) * Math.min(1, dt * 4); camera.fov = st.fov; camera.updateProjectionMatrix();
   mat.uniforms.uFlash.value = st.flash * 0.5;
 }
@@ -903,6 +922,11 @@ function loop() {
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
+  $('turbo').firstElementChild.style.width = (st.turbo / 2) + '%';
+  $('turbo').firstElementChild.style.background = st.turboLock ? '#7a3a1a'
+    : st.turbo > 100 ? `linear-gradient(90deg, #ff7a1a 0%, #ffe08a ${100 / (st.turbo / 100)}%, #7ad8ff ${100 / (st.turbo / 100)}%, #e8f6ff 100%)` : 'linear-gradient(90deg, #ff7a1a, #ffe08a)';
+  if (st.turbo > 150 && !st.boosting && !st.dead && !(st.dark > 0.3 && !st.lights)) $('speedo').textContent += '   ·   SUPERCHARGED';
+  if (st.turboLock && !st.dead && !(st.dark > 0.3 && !st.lights)) $('speedo').textContent = 'TURBO RECHARGING';
   $('flash').style.opacity = st.flash * 0.35;
   comboTimer -= dt; if (comboTimer < 0) $('combo').style.opacity = 0;
 }

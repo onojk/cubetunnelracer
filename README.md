@@ -25,7 +25,7 @@ Each song keeps its own top-10 table (fastest times / high scores) with arcade-s
 | | Keyboard | Gamepad |
 |---|---|---|
 | Steer | ← / → | D-pad / left stick |
-| Boost (costs energy) | Space | A |
+| Turbo afterburner (own meter; locks out when emptied until it recharges; wait and it overcharges to 200% for a stronger, longer, blue burn) | Space | A |
 | Brake | Shift | B |
 | Turbo pitch (sideways kick with momentum — taps stack) | Q / E | L1 / R1 |
 | Headlights on / off | L | Y |

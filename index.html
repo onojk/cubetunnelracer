@@ -10,10 +10,13 @@
   .tl { position: absolute; left: 22px; top: 18px; font-size: 15px; line-height: 1.5; text-shadow: 0 0 6px #000; }
   .tr { position: absolute; right: 22px; top: 18px; text-align: right; font-size: 15px; line-height: 1.5; text-shadow: 0 0 6px #000; }
   .big { font-size: 34px; font-weight: bold; letter-spacing: 1px; }
-  #energy { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); width: 420px; height: 12px;
+  #energy { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); width: 420px; height: 12px;
             border: 1px solid #ffffff66; border-radius: 7px; overflow: hidden; background: #0008; }
   #energy > div { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3d6e, #ffc23d, #3dffd2); transition: width .08s; }
-  #speedo { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); font-size: 14px; opacity: .85; text-shadow: 0 0 6px #000; }
+  #turbo { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: 420px; height: 7px; border: 1px solid #ffffff44; border-radius: 4px; overflow: hidden; background: #0008; }
+  #turbo > div { height: 100%; width: 50%; }
+  #turbo::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #ffffff99; }
+  #speedo { position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%); font-size: 14px; opacity: .85; text-shadow: 0 0 6px #000; }
   #combo { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); font-size: 26px; font-weight: bold; opacity: 0; transition: opacity .2s; text-shadow: 0 0 12px #3dffd2; }
   #flash { position: fixed; inset: 0; background: #ff2a4a; opacity: 0; pointer-events: none; }
   #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -36,6 +39,7 @@
   <div id="combo"></div>
   <div id="speedo"></div>
   <div id="energy"><div></div></div>
+  <div id="turbo"><div></div></div>
 </div>
 <div id="flash"></div>
 <div id="menu">
@@ -47,7 +51,7 @@
   <div id="msg"></div>
   <div id="help">
     song: Up / Down &nbsp;·&nbsp; mode: Left / Right &nbsp;·&nbsp; R = random &nbsp;·&nbsp; start: START / Enter &nbsp;·&nbsp; C = controller setup &nbsp;·&nbsp; - / = wall brightness &nbsp;·&nbsp; M = mirrors<br>
-    steer: Left / Right &nbsp;·&nbsp; boost: Space / A &nbsp;·&nbsp; brake: Shift / B &nbsp;·&nbsp; turbo pitch: Q / E or L1 / R1 &nbsp;·&nbsp; headlights: L or Y &nbsp;·&nbsp; pause: Esc / START
+    steer: Left / Right &nbsp;·&nbsp; turbo afterburner: Space / A &nbsp;·&nbsp; brake: Shift / B &nbsp;·&nbsp; turbo pitch: Q / E or L1 / R1 &nbsp;·&nbsp; headlights: L or Y &nbsp;·&nbsp; pause: Esc / START
   </div>
 </div>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
