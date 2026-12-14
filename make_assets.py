@@ -15,6 +15,9 @@ json.dump({'grid': meta['grid'], 'tiles': meta['cubes'] * 6}, open(os.path.join(
 MUS = os.path.expanduser('~/radio/music')
 link = os.path.join(HERE, 'music')
 if not os.path.islink(link): os.symlink(MUS, link)
+scan = {}
+try: scan = json.load(open(os.path.join(HERE, 'vocal_scan.json')))
+except Exception: pass
 songs = []
 for album in sorted(os.listdir(MUS)):
     d = os.path.join(MUS, album)
@@ -23,7 +26,7 @@ for album in sorted(os.listdir(MUS)):
         if f.lower().endswith(('.mp3', '.wav', '.ogg', '.flac', '.m4a')):
             title = os.path.splitext(f)[0]
             if len(title) > 5 and title[:2].isdigit() and title[2:5] == ' - ': title = title[5:]
-            songs.append({'album': album, 'title': title,
+            songs.append({'album': album, 'title': title, 'inst': (scan.get(album) or {}).get('instrumental'),
                           'path': 'music/' + urllib.parse.quote(album) + '/' + urllib.parse.quote(f)})
 json.dump(songs, open(os.path.join(HERE, 'songs.json'), 'w'))
-print(f"atlas ok ({meta['cubes'] * 6} tiles), {len(songs)} songs")
+print(f"atlas ok ({meta['cubes'] * 6} tiles), {len(songs)} songs, {sum(1 for x in songs if x['inst'])} instrumental")

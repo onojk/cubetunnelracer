@@ -45,15 +45,16 @@ const SHIP_CELLS = [];
   SHIP_CELLS.push([0, -c, c], [0, -2 * c, c], [0, c, c * 0.9]);
   for (const s of [-1, 1]) SHIP_CELLS.push([s * c, -2 * c, 0]);
 }
-const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60;
-const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, N_ALL = I_BEAM + BEAM_MAX;
+const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = 2 * NA;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, N_ALL = I_FIN + FIN_MAX;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
   const r = ([x, y, z]) => Math.abs(x) * 1.4 + Math.abs(y - 0.7) * 0.5 + Math.abs(z) * 1.2;
   return r(SHIP_CELLS[j]) - r(SHIP_CELLS[i]);
 });
 
-const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3);
+const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3), aWall = new Float32Array(N_ALL);
+for (let i = 0; i < N_WALL; i++) aWall[i] = 1;
 for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
 const setTint = (a, b, rgb) => { for (let i = a; i < b; i++) aTint.set(rgb, i * 3); };
 setTint(I_OBS, I_PK, [1.25, 0.38, 0.16]);      // obstacles burn warm
@@ -61,18 +62,22 @@ setTint(I_PK, I_SHIP, [0.5, 1.0, 0.95]);      // pickups burn cyan
 setTint(I_SHIP, I_TRAIL, [1.35, 1.3, 1.2]);
 setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
 setTint(I_PIT, I_BEAM, [0.35, 1.0, 0.55]);      // pit runway: green
-setTint(I_BEAM, N_ALL, [0.5, 1.0, 1.0]);      // repair beams: cyan
+setTint(I_BEAM, I_FIN, [0.5, 1.0, 1.0]);      // repair beams: cyan
+setTint(I_FIN, N_ALL, [1.2, 1.2, 1.2]);        // finish line
 const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aTile', tileAttr);
 const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aGlow', glowAttr);
 geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(aTint, 3));
+geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(aWall, 1));
+let WALL = +(localStorage.getItem('ctr_wall') || 0.5);
 
 const mat = new THREE.ShaderMaterial({
   uniforms: { map: { value: tex }, uGrid: { value: ATLAS.grid }, uTiles: { value: ATLAS.tiles },
-              uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 } },
+              uFog: { value: FOG }, uDensity: { value: 0.021 }, uFlash: { value: 0 }, uWall: { value: 0.5 } },
   vertexShader: /* glsl */`
-    attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint;
+    attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint; attribute float aWall;
+    uniform float uWall; varying float vDim;
     uniform float uGrid; uniform float uTiles;
     varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint;
     void main() {
@@ -84,23 +89,25 @@ const mat = new THREE.ShaderMaterial({
       mat4 m = modelMatrix * instanceMatrix;
       vec4 w = m * vec4(position, 1.0);
       vW = w.xyz; vN = normalize(mat3(m) * normal);
-      vGlow = aGlow; vTint = aTint;
+      vGlow = aGlow; vTint = aTint; vDim = mix(1.0, uWall, aWall);
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */`
     uniform sampler2D map; uniform vec3 uFog; uniform float uDensity; uniform float uFlash;
-    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint; varying float vDim;
     void main() {
       vec3 tx = texture2D(map, vUv).rgb;
       vec3 v = cameraPosition - vW; float d = length(v); v /= d;
       float lit = 0.11 + 0.42 * abs(dot(normalize(vN), v));
       vec3 c = tx * lit + tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22;
+      c *= vDim;
       float fog = 1.0 - exp(-d * uDensity);
       c = mix(c, uFog, clamp(fog, 0.0, 1.0));
       c = mix(c, vec3(1.0, 0.16, 0.3), uFlash);
       gl_FragColor = vec4(c, 1.0);
     }`,
 });
+mat.uniforms.uWall.value = WALL;
 const mesh = new THREE.InstancedMesh(geo, mat, N_ALL);
 mesh.frustumCulled = false;
 mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -246,7 +253,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0;
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -278,36 +285,82 @@ function spawn(ev, now) {
   obstacles.push({ s, safe: ev.safe, arcs: ev.arcs.map(x => [...x]), spin: ev.spin, born: now, cubes, smashed: -1, passed: false });
 }
 
-// ------------------------------------------------------------------ input (keyboard + gamepad, remappable later)
-const PAD_DEFAULT = { left: 14, right: 15, up: 12, down: 13, boost: 0, brake: 1, dashL: 4, dashR: 5, pause: 9, axis: 0, dead: 0.3 };
-let PAD = PAD_DEFAULT;
-try { PAD = Object.assign({}, PAD_DEFAULT, JSON.parse(localStorage.getItem('ctr_pad') || '{}')); } catch (e) {}
+// ------------------------------------------------------------------ input (keyboard + any gamepad, with a press-each-button setup)
+// a binding is {b: buttonIndex} or {a: axisIndex, v: valueWhenPressed}; works for D-pads reported as hats or POV axes
+const ACTIONS = ['start', 'up', 'down', 'left', 'right', 'boost', 'brake', 'dashL', 'dashR'];
+const ACTION_NAMES = { start: 'START', up: 'D-pad UP', down: 'D-pad DOWN', left: 'D-pad LEFT', right: 'D-pad RIGHT',
+  boost: 'BOOST (A)', brake: 'BRAKE (B)', dashL: 'DASH LEFT (L1)', dashR: 'DASH RIGHT (R1)' };
+const BIND_STD = { start: { b: 9 }, up: { b: 12 }, down: { b: 13 }, left: { b: 14 }, right: { b: 15 }, boost: { b: 0 }, brake: { b: 1 }, dashL: { b: 4 }, dashR: { b: 5 } };
+let BIND = null;
+try { BIND = JSON.parse(localStorage.getItem('ctr_bind') || 'null'); } catch (e) {}
 const keys = new Set(); const pressed = new Set();
 addEventListener('keydown', e => { if (!keys.has(e.code)) pressed.add(e.code); keys.add(e.code); if (['ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault(); resumeAudio(); });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('pointerdown', resumeAudio);
 function resumeAudio() { if (actx && actx.state === 'suspended' && state === 'play') actx.resume(); }
-let padPrev = [];
+const getPad = () => (navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean)[0] : null) || null;
+function held(gp, bd) {
+  if (!gp || !bd) return false;
+  if (bd.b != null) return !!(gp.buttons[bd.b] && gp.buttons[bd.b].pressed);
+  if (bd.a != null) { const x = gp.axes[bd.a]; return x != null && Math.abs(x - bd.v) < 0.25; }
+  return false;
+}
+const prevAct = {};
+let setup = null;               // {step, rest, wait}
+function startSetup() { setup = { step: 0, rest: null, wait: true, bind: {} }; state = 'setup'; $('menu').classList.remove('hidden'); renderSetup(); }
+function renderSetup() {
+  $('songs').innerHTML = `<div class="song sel" style="font-size:22px;text-align:center;padding:26px">Press <b>${ACTION_NAMES[ACTIONS[setup.step]]}</b> on your controller</div>` +
+    ACTIONS.map((a, i) => `<div class="song" style="opacity:${i < setup.step ? 1 : .4}">${ACTION_NAMES[a]} ${setup.bind[a] ? '✓' : ''}</div>`).join('');
+  $('msg').textContent = 'controller setup — Esc to cancel';
+}
+function stepSetup(gp) {
+  if (pressed.has('Escape')) { setup = null; state = 'menu'; renderMenu(); pressed.clear(); return; }
+  pressed.clear();
+  if (!gp) { $('msg').textContent = 'plug in the controller and press any button'; return; }
+  const anyDown = gp.buttons.some(b => b.pressed);
+  if (!setup.rest) setup.rest = gp.axes.slice();
+  const moved = gp.axes.findIndex((x, i) => Math.abs(x - setup.rest[i]) > 0.6);
+  if (setup.wait) { if (!anyDown && moved < 0) setup.wait = false; return; }   // everything released first
+  let bd = null;
+  const bi = gp.buttons.findIndex(b => b.pressed);
+  if (bi >= 0) bd = { b: bi }; else if (moved >= 0) bd = { a: moved, v: gp.axes[moved] };
+  if (!bd) return;
+  setup.bind[ACTIONS[setup.step]] = bd; setup.step++; setup.wait = true;
+  if (setup.step >= ACTIONS.length) {
+    BIND = setup.bind; localStorage.setItem('ctr_bind', JSON.stringify(BIND)); setup = null; state = 'menu'; renderMenu();
+    $('msg').textContent = 'controller saved — press START to race';
+  } else renderSetup();
+}
 function readInput() {
-  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
-  const gp = pads[0]; const b = (i) => gp && gp.buttons[i] && gp.buttons[i].pressed;
-  const edge = (i) => b(i) && !padPrev[i];
-  const ax = gp ? (gp.axes[PAD.axis] || 0) : 0;
-  const steer = clamp((keys.has('ArrowRight') || keys.has('KeyD') || b(PAD.right) ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') || b(PAD.left) ? 1 : 0)
-    + (Math.abs(ax) > PAD.dead ? ax : 0), -1, 1);
+  const gp = getPad();
+  const B = BIND || BIND_STD;
+  const h = {}, e = {};
+  for (const a of ACTIONS) { h[a] = held(gp, B[a]); e[a] = h[a] && !prevAct[a]; prevAct[a] = h[a]; }
+  const ax = gp ? (gp.axes[0] || 0) : 0;
+  const stickOk = !BIND || !Object.values(BIND).some(bd => bd.a === 0);   // don't double-count if the D-pad is axis 0
+  const steer = clamp((keys.has('ArrowRight') || keys.has('KeyD') || h.right ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') || h.left ? 1 : 0)
+    + (stickOk && Math.abs(ax) > 0.3 ? ax : 0), -1, 1);
   const inp = {
     steer,
-    boost: keys.has('Space') || keys.has('KeyW') || b(PAD.boost),
-    brake: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyS') || b(PAD.brake),
-    dashL: pressed.has('KeyQ') || edge(PAD.dashL), dashR: pressed.has('KeyE') || edge(PAD.dashR),
-    pause: pressed.has('Escape') || pressed.has('KeyP') || edge(PAD.pause),
-    up: pressed.has('ArrowUp') || edge(PAD.up), down: pressed.has('ArrowDown') || edge(PAD.down),
-    ok: pressed.has('Enter') || pressed.has('Space') || edge(PAD.boost), back: pressed.has('Escape') || edge(PAD.brake),
-    rnd: pressed.has('KeyR') || edge(3), padName: gp ? gp.id : '',
+    boost: keys.has('Space') || keys.has('KeyW') || h.boost,
+    brake: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyS') || h.brake,
+    dashL: pressed.has('KeyQ') || e.dashL, dashR: pressed.has('KeyE') || e.dashR,
+    pause: pressed.has('Escape') || pressed.has('KeyP') || e.start,
+    up: pressed.has('ArrowUp') || e.up, down: pressed.has('ArrowDown') || e.down,
+    left: pressed.has('ArrowLeft') || e.left, right: pressed.has('ArrowRight') || e.right,
+    ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
+    rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'),
+    dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'),
+    padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
   };
-  padPrev = gp ? gp.buttons.map(x => x.pressed) : [];
   pressed.clear();
   return inp;
+}
+function adjustWall(inp) {
+  if (!inp.dimDown && !inp.dimUp) return;
+  WALL = clamp(Math.round((WALL + (inp.dimUp ? 0.1 : -0.1)) * 10) / 10, 0.1, 1.2);
+  mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL);
+  $('msg').textContent = `wall brightness ${Math.round(WALL * 100)}%`;
 }
 
 // ------------------------------------------------------------------ physics step
@@ -323,10 +376,14 @@ function step(inp, now, dt) {
   // steering: right on the stick moves the ship right on screen (increasing angle -- verified in the headless test)
   const om = 3.7 * (0.9 + 0.25 * clamp((st.v - 30) / 40));
   st.w += (inp.steer * om - st.w) * Math.min(1, dt * 30);
+  // turbo pitch (L1/R1): a hard sideways kick with momentum -- it keeps carrying you, and taps stack
   st.dashCd = Math.max(0, st.dashCd - dt);
-  if ((inp.dashL || inp.dashR) && st.dashCd === 0 && !st.dead) { st.dashT = 0.12; st.dashDir = inp.dashR ? 1 : -1; st.dashCd = 0.5; }
-  let dA = st.w * dt;
-  if (st.dashT > 0) { dA += st.dashDir * 8.2 * dt; st.dashT -= dt; }
+  if ((inp.dashL || inp.dashR) && st.dashCd === 0 && !st.dead) {
+    st.pitchV += (inp.dashR ? 1 : -1) * 7.5; st.dashCd = 0.18; st.dashT = 0.15; st.dashDir = inp.dashR ? 1 : -1; st.energy -= 1.5;
+  }
+  st.pitchV *= Math.exp(-dt * 3.2);
+  let dA = st.w * dt + st.pitchV * dt;
+  st.dashT = Math.max(0, st.dashT - dt);
   if (!st.dead) st.a = wrap(st.a + dA);
   const s0 = st.s; st.s += st.v * dt;
   st.camA += wrap(st.a - st.camA) * Math.min(1, dt * 11);
@@ -436,7 +493,7 @@ function draw(now, dt) {
     aGlow[I_PK + j] = 1.2 + 0.4 * pulse;
   });
   // ---- ship
-  const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-st.w * 0.11, -0.5, 0.5) - (st.dashT > 0 ? st.dashDir * 0.6 : 0);
+  const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-(st.w + st.pitchV) * 0.1, -0.85, 0.85);
   let X0 = cross(Fs.T, Rs), Z0 = mul(Rs, -1);
   const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
   const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
@@ -477,6 +534,10 @@ function draw(now, dt) {
     aGlow[I_SHIP + j] = g;
   });
   // ---- engine trail (left behind in world space)
+  if (!st.dead && Math.abs(st.pitchV) > 2) for (let k = 0; k < 2; k++) {
+    const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
+    t.p = add(shipP, mul(X, (Math.random() - 0.5) * 1.2)); t.t = now; t.big = true;
+  }
   if (!st.dead) for (const sx of [-0.44, 0.44]) {
     if (Math.random() < dmg * 0.7) continue;
     const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
@@ -530,6 +591,17 @@ function draw(now, dt) {
     put(I_BEAM + j, add(mul(b.from, 1 - e), mul(shipP, e)), X, Fs.T, Z, 0.22 * (1 - 0.5 * e));
     aGlow[I_BEAM + j] = 1.6;
   }
+  // ---- time-trial finish line: two checkered rings of art cubes
+  if (mode === 'trial' && FINISH - st.s < 115 && FINISH - st.s > -8) {
+    for (let ring = 0; ring < 2; ring++) {
+      const F = frame(FINISH + ring * SP);
+      for (let k = 0; k < NA; k++) {
+        const a = k * 2 * Math.PI / NA, R = radial(F, a);
+        put(I_FIN + ring * NA + k, add(F.C, mul(R, RAD - 0.6)), cross(F.T, R), F.T, mul(R, -1), SP * 0.9);
+        aGlow[I_FIN + ring * NA + k] = ((k + ring) % 2) ? 1.5 : 0.05;
+      }
+    }
+  } else for (let j = 0; j < FIN_MAX; j++) hide(I_FIN + j);
   mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true;
 
   // ---- camera: behind and above the ship, "down" is the wall under the ship
@@ -545,18 +617,34 @@ function draw(now, dt) {
 
 // ------------------------------------------------------------------ menu, loading, HUD
 const $ = (id) => document.getElementById(id);
-let songs = [], sel = 0, state = 'menu', curSong = null;
-try { songs = await (await fetch('songs.json')).json(); } catch (e) { songs = []; }
-if (!songs.length) songs = [{ album: 'test', title: 'synthetic beat', path: '' }];
+let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
+let allSongs = [];
+try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
+const hasInst = allSongs.some(s => s.inst);
+let instOnly = hasInst && localStorage.getItem('ctr_inst') !== 'all';
+function applyFilter() {
+  const keep = songs[sel];
+  songs = instOnly ? allSongs.filter(s => s.inst) : allSongs.slice();
+  if (!songs.length) songs = allSongs.slice();
+  const i = keep ? songs.indexOf(keep) : -1; sel = i >= 0 ? i : 0;
+}
+applyFilter();
+if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat', path: '' }]; }
 { const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
+const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function renderMenu() {
+  $('sound').textContent = hasInst ? `soundtrack: ${instOnly ? 'INSTRUMENTALS (' + songs.length + ')' : 'ALL SONGS (' + songs.length + ')'} — I to switch` : '';
+  $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
   const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
+  const cs = songs[sel], tops = { song: lbLoad('ctr_lb_song_' + (cs.path || cs.title))[0], trial: lbLoad('ctr_lb_trial_' + (cs.path || cs.title))[0] };
+  $('help').dataset.top = '';
   box.innerHTML = songs.slice(start, start + rows).map((s, j) =>
-    `<div class="song ${start + j === sel ? 'sel' : ''}">${s.title} <span class="al">— ${s.album}</span></div>`).join('');
+    `<div class="song ${start + j === sel ? 'sel' : ''}">${s.title} <span class="al">— ${s.album}</span></div>`).join('') +
+    `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">best on this song: ${tops.trial ? 'time ' + fmtT(tops.trial.v) + ' ' + tops.trial.n : 'no time yet'} · ${tops.song ? 'score ' + tops.song.v.toLocaleString() + ' ' + tops.song.n : 'no score yet'}</div>`;
 }
 renderMenu();
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-const bestKey = () => 'ctr_best_' + (curSong ? curSong.path || curSong.title : '');
+const bestKey = () => (mode === 'trial' ? 'ctr_tt_' : 'ctr_best_') + (curSong ? curSong.path || curSong.title : '');
 
 async function startSong(song) {
   curSong = song; state = 'loading'; $('msg').textContent = 'loading ' + song.title + ' …';
@@ -572,26 +660,89 @@ async function startSong(song) {
   const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
   TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
   plan = makePlan(h); resetState();
+  FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
   if (!TEST && song.path) {
     if (srcNode) try { srcNode.stop(); } catch (e) {}
     srcNode = actx.createBufferSource(); srcNode.buffer = songBuf;
     analyser = actx.createAnalyser(); analyser.fftSize = 128;
     srcNode.connect(analyser); analyser.connect(actx.destination);
     await actx.resume(); t0 = actx.currentTime + 0.05; srcNode.start(t0);
-    srcNode.onended = () => { if (state === 'play') finish(true); };
+    srcNode.onended = () => { if (state === 'play') finish(mode !== 'trial', "TIME'S UP — the song ended"); };
   }
   $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
-  $('song').textContent = song.title; $('best').textContent = 'best ' + (localStorage.getItem(bestKey()) || 0);
+  $('song').textContent = song.title;
+  const b = localStorage.getItem(bestKey());
+  $('best').textContent = mode === 'trial' ? (b ? 'best ' + fmtT(+b) : 'no time yet') + ` · ${FINISH} m` : 'best ' + (b || 0);
   state = 'play';
 }
-function finish(complete) {
+// ---- per-song top-10 tables (Time Trial: fastest times · Survive: highest scores), with 3-letter initials
+const lbKey = () => `ctr_lb_${mode}_` + (curSong ? curSong.path || curSong.title : '');
+function lbLoad(k = lbKey()) { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; } }
+const lbBetter = (a, b) => mode === 'trial' ? a < b : a > b;
+function lbQualifies(v) { const L = lbLoad(); return L.length < 10 || lbBetter(v, L[L.length - 1].v); }
+function lbAdd(name, v) {
+  const L = lbLoad(); L.push({ n: name, v, d: new Date().toISOString().slice(0, 10) });
+  L.sort((a, b) => mode === 'trial' ? a.v - b.v : b.v - a.v); L.length = Math.min(L.length, 10);
+  localStorage.setItem(lbKey(), JSON.stringify(L)); localStorage.setItem('ctr_initials', name); return L;
+}
+function lbTable(L, hi = -1) {
+  if (!L.length) return '<div class="song" style="opacity:.6">no entries yet — be the first</div>';
+  return L.map((e, i) => `<div class="song ${i === hi ? 'sel' : ''}">${String(i + 1).padStart(2, ' ')}. &nbsp;<b>${e.n}</b> &nbsp; ${mode === 'trial' ? fmtT(e.v) : e.v.toLocaleString()} <span class="al">${e.d}</span></div>`).join('');
+}
+let entry = null;     // {v, letters, pos}
+const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ';
+function startEntry(v) {
+  const prev = (localStorage.getItem('ctr_initials') || 'AAA').padEnd(3, 'A').slice(0, 3);
+  entry = { v, letters: prev.split(''), pos: 0 }; state = 'entry'; renderEntry();
+}
+function renderEntry() {
+  $('songs').innerHTML = `<div class="song sel" style="text-align:center;font-size:22px;padding:18px">NEW ${mode === 'trial' ? 'BEST TIME ' + fmtT(entry.v) : 'HIGH SCORE ' + entry.v.toLocaleString()} — enter your initials</div>` +
+    `<div style="text-align:center;font-size:54px;letter-spacing:18px;padding:16px">${entry.letters.map((c, i) => i === entry.pos ? `<u style="color:#3dffd2">${c === ' ' ? '_' : c}</u>` : (c === ' ' ? '_' : c)).join('')}</div>`;
+  $('msg').innerHTML = '<span style="font-size:14px">D-pad up/down = letter · left/right = move · START = save · or just type</span>';
+}
+function stepEntry(inp, typed) {
+  const L = entry.letters;
+  if (typed) { L[entry.pos] = typed; entry.pos = Math.min(2, entry.pos + 1); }
+  if (inp.up) L[entry.pos] = ABC[(ABC.indexOf(L[entry.pos]) + 1) % ABC.length];
+  if (inp.down) L[entry.pos] = ABC[(ABC.indexOf(L[entry.pos]) - 1 + ABC.length) % ABC.length];
+  if (inp.left) entry.pos = Math.max(0, entry.pos - 1);
+  if (inp.right) entry.pos = Math.min(2, entry.pos + 1);
+  if (inp.ok) {
+    const name = L.join('').trim() || '???', Lb = lbAdd(name, entry.v);
+    const idx = Lb.findIndex(e => e.n === name && e.v === entry.v);
+    state = 'over'; entry = null;
+    $('songs').innerHTML = `<div class="song" style="text-align:center;opacity:.8">${curSong.title} — ${mode === 'trial' ? 'fastest times' : 'high scores'}</div>` + lbTable(Lb, idx);
+    $('msg').innerHTML = `saved — START / Enter = race again · D-pad = pick another song or mode`;
+    showBoardUntil = perfNow() + 1e9;
+    return;
+  }
+  renderEntry();
+}
+let showBoardUntil = 0, lastTyped = '';
+addEventListener('keydown', e => { if (state === 'entry' && /^[a-zA-Z0-9]$/.test(e.key)) lastTyped = e.key.toUpperCase(); });
+
+function finish(complete, why) {
   state = 'over';
+  if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
+  $('menu').classList.remove('hidden'); renderMenu();
+  const tail = `<br><span style="font-size:14px;opacity:.8">START / Enter = race again · D-pad = pick another song or mode</span>`;
+  if (mode === 'trial') {
+    if (complete) {
+      const t = st.finishT, prev = +(localStorage.getItem(bestKey()) || 0), rec = !prev || t < prev;
+      if (rec) localStorage.setItem(bestKey(), t);
+      $('msg').innerHTML = `FINISH — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · ${st.hits} hits` + tail;
+      if (lbQualifies(t)) startEntry(t); else showBoard();
+    } else $('msg').innerHTML = `${why || 'OUT OF ENERGY'} — did not finish (${Math.round(st.s)} / ${FINISH} m)` + tail;
+    return;
+  }
   const sc = Math.round(st.score), best = Math.max(sc, +(localStorage.getItem(bestKey()) || 0));
   localStorage.setItem(bestKey(), best);
-  if (srcNode && !complete) try { srcNode.stop(); } catch (e) {}
-  $('menu').classList.remove('hidden');
-  $('msg').innerHTML = `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits<br>` +
-    `<span style="font-size:14px;opacity:.8">Enter / A = race again · arrows = pick another song</span>`;
+  $('msg').innerHTML = `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits` + tail;
+  if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
+}
+function showBoard() {
+  $('songs').innerHTML = `<div class="song" style="text-align:center;opacity:.8">${curSong.title} — ${mode === 'trial' ? 'fastest times' : 'high scores'}</div>` + lbTable(lbLoad());
+  showBoardUntil = perfNow() + 1e9;
 }
 function togglePause() {
   if (state === 'play') { state = 'paused'; if (actx) actx.suspend(); pausedAt = perfNow(); $('msg').textContent = 'PAUSED — Esc / Start to resume'; $('menu').classList.remove('hidden'); }
@@ -604,13 +755,20 @@ function loop() {
   requestAnimationFrame(loop);
   const tNow = perfNow(); let dt = Math.min(0.1, tNow - prevT); prevT = tNow;
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fpsShow = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+  if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   const inp = readInput();
+  adjustWall(inp);
+  if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
+  if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
+  if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd) && showBoardUntil) { showBoardUntil = 0; renderMenu(); if (!inp.left && !inp.right) { inp.up = inp.down = false; } }
   if (state === 'menu' || state === 'over') {
+    if (inp.inst && hasInst) { instOnly = !instOnly; localStorage.setItem('ctr_inst', instOnly ? 'inst' : 'all'); applyFilter(); renderMenu(); }
+    if (inp.left || inp.right) { mode = mode === 'trial' ? 'song' : 'trial'; localStorage.setItem('ctr_mode', mode); renderMenu(); }
     if (inp.up) { sel = (sel - 1 + songs.length) % songs.length; renderMenu(); }
     if (inp.down) { sel = (sel + 1) % songs.length; renderMenu(); }
     if (inp.rnd) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
     if (inp.ok) startSong(state === 'over' && curSong ? (songs[sel] === curSong ? curSong : songs[sel]) : songs[sel]);
-    if (inp.padName && state === 'menu') $('msg').textContent = 'controller: ' + inp.padName;
+    if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'controller: ' + inp.padName + ' — C = set up buttons';
     // attract mode: keep flying the tunnel behind the menu
     if (!st.s && st.s !== 0) resetState();
     st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
@@ -634,11 +792,12 @@ function loop() {
   draw(now, dt);
   renderer.render(scene, camera);
   if (st.dead && now - st.deadAt > 1.6) finish(false);
-  if (TEST && now > songDur) finish(true);
+  if (TEST && now > songDur) finish(mode !== 'trial', "TIME'S UP");
+  if (mode === 'trial' && state === 'play' && st.s >= FINISH && !st.dead) { st.finishT = now; finish(true); }
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
-  $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`;
-  $('dist').textContent = `${Math.round(st.s)} m`;
+  if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
+  else { $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`; $('dist').textContent = `${Math.round(st.s)} m`; }
   $('fps').textContent = `${fpsShow} fps`;
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}`;
