@@ -383,11 +383,13 @@ function held(gp, bd) {
   return false;
 }
 const prevAct = {}; let prevSY = 0;
-let setup = null;               // {step, rest, wait}
-function startSetup() { setup = { step: 0, rest: null, wait: true, bind: {} }; state = 'setup'; $('menu').classList.remove('hidden'); renderSetup(); }
+let setup = null, songBtnAsked = false;               // {step, rest, wait}
+// full setup asks for every action; a partial one (e.g. just the two song buttons) keeps the rest of your saved layout
+function startSetup(list = ACTIONS, keep = false) { setup = { step: 0, rest: null, wait: true, list, bind: keep && BIND ? Object.assign({}, BIND) : {} }; state = 'setup'; $('menu').classList.remove('hidden'); renderSetup(); }
+const sameBind = (x, y) => !!x && !!y && (x.b != null ? x.b === y.b : x.a === y.a && (x.dir || Math.sign(x.v)) === (y.dir || Math.sign(y.v)));
 function renderSetup() {
-  $('songs').innerHTML = `<div class="song sel" style="font-size:22px;text-align:center;padding:26px">Press <b>${ACTION_NAMES[ACTIONS[setup.step]]}</b> on your controller</div>` +
-    ACTIONS.map((a, i) => `<div class="song" style="opacity:${i < setup.step ? 1 : .4}">${ACTION_NAMES[a]} ${setup.bind[a] ? '✓' : ''}</div>`).join('');
+  $('songs').innerHTML = `<div class="song sel" style="font-size:22px;text-align:center;padding:26px">Press <b>${ACTION_NAMES[setup.list[setup.step]]}</b> on your controller</div>` +
+    setup.list.map((a, i) => `<div class="song" style="opacity:${i < setup.step ? 1 : .4}">${ACTION_NAMES[a]} ${setup.bind[a] ? '✓' : ''}</div>`).join('');
   $('msg').textContent = 'controller setup — Esc to cancel';
 }
 function stepSetup(gp) {
@@ -402,8 +404,11 @@ function stepSetup(gp) {
   const bi = gp.buttons.findIndex(b => b.pressed);
   if (bi >= 0) bd = { b: bi }; else if (moved >= 0) { const v = gp.axes[moved], r = setup.rest[moved]; bd = { a: moved, v }; if (Math.abs(r) < 0.2) bd.dir = Math.sign(v - r); }
   if (!bd) return;
-  setup.bind[ACTIONS[setup.step]] = bd; setup.step++; setup.wait = true;
-  if (setup.step >= ACTIONS.length) {
+  const act = setup.list[setup.step];
+  const clash = Object.keys(setup.bind).find(k => k !== act && sameBind(setup.bind[k], bd));
+  if (clash) { setup.wait = true; $('msg').textContent = `that button is already ${ACTION_NAMES[clash]} — press a different one (Esc to cancel)`; return; }
+  setup.bind[act] = bd; setup.step++; setup.wait = true;
+  if (setup.step >= setup.list.length) {
     BIND = setup.bind; localStorage.setItem('ctr_bind', JSON.stringify(BIND)); setup = null; state = 'menu'; renderMenu();
     $('msg').textContent = 'controller saved — press START to race';
   } else renderSetup();
@@ -411,6 +416,7 @@ function stepSetup(gp) {
 function readInput() {
   const gp = getPad();
   const B = BIND ? Object.assign({}, BIND_STD, BIND) : BIND_STD;
+  if (BIND) for (const k of ['prevSong', 'nextSong']) if (!BIND[k] || ACTIONS.some(a => a !== k && sameBind(B[a], BIND[k]))) B[k] = null;
   const h = {}, e = {};
   for (const a of ACTIONS) { h[a] = held(gp, B[a]); e[a] = h[a] && !prevAct[a]; prevAct[a] = h[a]; }
   const ax = gp ? (gp.axes[0] || 0) : 0;
@@ -1204,6 +1210,7 @@ function frameBody() {
   const inp = readInput();
   adjustWall(inp);
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
+  if (state === 'menu' && BIND && inp.padName && (!BIND.prevSong || !BIND.nextSong) && !songBtnAsked) { songBtnAsked = true; startSetup(['prevSong', 'nextSong'], true); return; }
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); }
   if (state === 'menu' || state === 'over') {
