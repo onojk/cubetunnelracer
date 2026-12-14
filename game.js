@@ -356,7 +356,13 @@ const getPad = () => (navigator.getGamepads ? [...navigator.getGamepads()].filte
 function held(gp, bd) {
   if (!gp || !bd) return false;
   if (bd.b != null) return !!(gp.buttons[bd.b] && gp.buttons[bd.b].pressed);
-  if (bd.a != null) { const x = gp.axes[bd.a]; return x != null && Math.abs(x - bd.v) < 0.25; }
+  if (bd.a != null) {
+    const x = gp.axes[bd.a]; if (x == null) return false;
+    // analog-style axes (D-pads that ramp like a stick): match the DIRECTION, not the exact value caught during setup
+    const d = bd.dir || (Math.abs(bd.v) >= 0.3 && Math.abs(bd.v) <= 1.05 ? Math.sign(bd.v) : 0);
+    if (d) return x * d > 0.5 && Math.abs(x) <= 1.05;
+    return Math.abs(x - bd.v) < 0.25;                       // POV-hat style axes: discrete values
+  }
   return false;
 }
 const prevAct = {};
@@ -377,7 +383,7 @@ function stepSetup(gp) {
   if (setup.wait) { if (!anyDown && moved < 0) setup.wait = false; return; }   // everything released first
   let bd = null;
   const bi = gp.buttons.findIndex(b => b.pressed);
-  if (bi >= 0) bd = { b: bi }; else if (moved >= 0) bd = { a: moved, v: gp.axes[moved] };
+  if (bi >= 0) bd = { b: bi }; else if (moved >= 0) { const v = gp.axes[moved], r = setup.rest[moved]; bd = { a: moved, v }; if (Math.abs(r) < 0.2) bd.dir = Math.sign(v - r); }
   if (!bd) return;
   setup.bind[ACTIONS[setup.step]] = bd; setup.step++; setup.wait = true;
   if (setup.step >= ACTIONS.length) {
