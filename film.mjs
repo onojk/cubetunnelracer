@@ -40,15 +40,17 @@ const page = await browser.newPage({ viewport: { width: W, height: H }, deviceSc
 page.on('pageerror', e => console.log('page error:', e.message));
 await page.goto(`http://127.0.0.1:${PORT}/index.html?film=${encodeURIComponent(RP)}`);
 await page.waitForFunction(() => window.filmReady, null, { timeout: 120000 });
-const t0 = Date.now(); let n = 0, r;
+const t0 = Date.now(); let n = 0, r; const stateLog = [];   // OUT.json: what's happening every 0.5 s (for picking clips)
 console.log(`filming ${R.song.title} — ${dur.toFixed(1)} s of race, ${Math.ceil(dur * FPS)} frames`);
 do {
   r = await page.evaluate(() => window.filmFrame());
+  if (n % 30 === 0) stateLog.push(await page.evaluate(() => { const s = window.__ctr.st; return { t: +window.filmT0Fix || 0, ph: s.phaser, open: !!(s.open && s.s > s.open.s0 - 30 && s.s < s.open.s1 + 5), boost: s.boosting, shots: s.shots.length, dark: s.dark > 0.3, lights: s.lights, dead: s.dead, pos: s.pos, score: Math.round(s.score), inPit: s.inPit }; }).then(o => Object.assign(o, { t: n / FPS })));
   const jpg = await page.screenshot({ type: 'jpeg', quality: 92 });
   if (!enc.stdin.write(jpg)) await new Promise(res => enc.stdin.once('drain', res));
   if (++n % 300 === 0) { const el = (Date.now() - t0) / 1000; process.stdout.write(`\r  ${(r.t).toFixed(1)} / ${dur.toFixed(1)} s   ${(n / el).toFixed(1)} frames/s   eta ${Math.round((dur * FPS - n) / (n / el))} s   `); }
 } while (!r.done);
 const desync = await page.evaluate(() => window.filmDesync.length);
+fs.writeFileSync(OUT.replace(/\.mp4$/, '') + '.json', JSON.stringify(stateLog));
 await browser.close(); enc.stdin.end();
 await new Promise(res => enc.on('close', res));
 if (srv) srv.kill();
