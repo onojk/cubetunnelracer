@@ -1,6 +1,7 @@
 // Cube Tunnel Racer -- every cube is a tile of Jonathan Kendall's art.
 // Fly a cube ship through a winding tunnel of art cubes, built from (and timed to) a song.
 import * as THREE from 'three';
+import * as sfx from './sfx.js';
 
 // ------------------------------------------------------------------ constants
 const SP = 1.06, RAD = 5.2, NA = 31, NR = 120, BEHIND = 4 * SP, LEN = NR * SP;
@@ -13,6 +14,8 @@ const TEST = qs.has('test');            // headless test mode: no audio, synthet
 // that exact race frame by frame on a virtual clock (film.mjs screenshots each frame) -- smooth 60 fps footage on any machine
 const REC = qs.has('rec'), FILM = qs.get('film');
 const TICKED = REC || !!FILM;
+const SFX_ON = !TEST && !FILM;                // sound effects (sfx.js) -- silent in headless tests and when filming
+const fx = (name, ...a) => { if (SFX_ON) try { sfx[name](...a); } catch (e) {} };
 let simSeed = 1;                        // gameplay randomness (rivals, obstacle cubes) comes from this seeded stream only
 function simRand() { simSeed = (simSeed + 0x6D2B79F5) | 0; let t = simSeed; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }
 
@@ -590,9 +593,9 @@ function stepGuns(inp, now, dt) {
   if (now - st.lastShot > PLASMA_DELAY) st.plasma = Math.min(100, st.plasma + PLASMA_REFILL * dt);
   if (st.gunLock && st.plasma >= 35) st.gunLock = false;
   if ((inp.fire || inp.fireHeld) && !st.dead && !st.gunLock && st.gunCd <= 0) {
-    firePhasers(now); st.gunCd = 1 / FIRE_RATE; st.lastShot = now;
+    firePhasers(now); st.gunCd = 1 / FIRE_RATE; st.lastShot = now; fx('laser', st.phaser, GUNS[st.phaser].length);
     st.plasma -= PLASMA_COST * (1 + 0.25 * (GUNS[st.phaser].length - 1));
-    if (st.plasma <= 0) { st.plasma = 0; st.gunLock = true; }
+    if (st.plasma <= 0) { st.plasma = 0; st.gunLock = true; fx('gunEmpty'); }
   }
 }
 function stepShots(now, dt) {
@@ -612,12 +615,12 @@ function stepShots(now, dt) {
           hide(c.i);
         }
       }
-      if (n) { sh.dead = true; addPts(25 * n, 'BLAST', tubePoint(frame(o.s), sh.a, SHIP_R)); break; }
+      if (n) { sh.dead = true; fx('blast', n); addPts(25 * n, 'BLAST', tubePoint(frame(o.s), sh.a, SHIP_R)); break; }
     }
     if (sh.dead) continue;
     for (const r of rivals) {
       if (!(s0 < r.s + 0.8 && sh.s >= r.s - 0.8)) continue;
-      if (Math.abs(wrap(sh.a - r.a)) < 0.24) { sh.dead = true; rivalHurt(r, 2, now); r.v *= 0.8; addPts(250, 'HIT', tubePoint(frame(r.s), r.a, SHIP_R)); break; }
+      if (Math.abs(wrap(sh.a - r.a)) < 0.24) { sh.dead = true; rivalHurt(r, 2, now); r.v *= 0.8; fx('hitRival'); addPts(250, 'HIT', tubePoint(frame(r.s), r.a, SHIP_R)); break; }
     }
   }
   st.shots = st.shots.filter(sh => !sh.dead);
@@ -627,7 +630,7 @@ function stepShots(now, dt) {
 function step(inp, now, dt) {
   const prog = Math.max(progFloor, clamp((now - segT0) / songDur)), I = intensityAt(now - segT0);
   const vBase = 32 + 20 * prog + 14 * I;
-  if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; }
+  if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; fx('lights', st.lights); }
   if (st.turbo <= 0) st.turboLock = true;
   if (st.turboLock && st.turbo >= 60) st.turboLock = false;
   const wasBoosting = st.boosting;
@@ -647,7 +650,7 @@ function step(inp, now, dt) {
   // turbo pitch (L1/R1): a hard sideways kick with momentum -- it keeps carrying you, and taps stack
   st.dashCd = Math.max(0, st.dashCd - dt);
   if ((inp.dashL || inp.dashR) && st.dashCd === 0 && !st.dead) {
-    st.pitchV += (inp.dashR ? 1 : -1) * 7.5; st.dashCd = 0.18; st.dashT = 0.15; st.dashDir = inp.dashR ? 1 : -1; st.energy -= 1.5;
+    st.pitchV += (inp.dashR ? 1 : -1) * 7.5; st.dashCd = 0.18; st.dashT = 0.15; st.dashDir = inp.dashR ? 1 : -1; st.energy -= 1.5; fx('dash', st.dashDir);
   }
   st.pitchV *= Math.exp(-dt * 3.2);
   let dA = st.w * dt + st.pitchV * dt;
@@ -670,7 +673,7 @@ function step(inp, now, dt) {
     if (Math.abs(r.s - st.s) > 1.7 || st.dead) continue;
     const da = wrap(st.a - r.a);
     if (Math.abs(da) < 0.36 && st.bumpT === 0) {
-      st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now);
+      st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now); fx('bump');
       st.a = wrap(st.a + Math.sign(da || 1) * 0.25); r.a = wrap(r.a - Math.sign(da || 1) * 0.25);
       const vv = (st.v + r.v) / 2; st.v = vv * 0.92; r.v = vv;
       if (st.phaser >= 3) st.phaser--;
@@ -681,7 +684,7 @@ function step(inp, now, dt) {
     if (!b.alive || !(s0 < b.s && st.s >= b.s)) continue;
     b.alive = false;
     if (Math.abs(wrap(st.a - b.a)) < 0.4) {
-      const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1));   // blue +1 gun, gold +2: single, double, triple, QUAD
+      const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1)); fx('upgrade', st.phaser, b.gold);   // blue +1 gun, gold +2: single, double, triple, QUAD
       const name = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'][st.phaser] + ' PHASERS' + (st.phaser === 4 ? '!!' : '!');
       addPts(st.phaser > before ? (b.gold ? 1500 : 500) * (st.phaser - 1) / 2 + 250 : 1000, st.phaser > before ? name : 'MAXED OUT', tubePoint(frame(b.s), b.a, SHIP_R));
     }
@@ -697,19 +700,19 @@ function step(inp, now, dt) {
     const hit = obsBlocks(o, st.a, tl);
     if (hit && st.inv === 0 && !st.dead) {
       st.energy -= 22; st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
-      o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8);
+      o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8); fx('crash');
       if (st.phaser > 1) st.phaser--;
     } else if (!hit) { addPts(50 * st.combo, 'DODGE'); }
   }
   for (const p of pickups) {
     if (!p.alive || !(s0 < p.s && st.s >= p.s)) continue;
     if (Math.abs(wrap(st.a - p.a)) < 0.34) {
-      p.alive = false; st.pickups++; addPts(100 * st.combo, 'CUBE', tubePoint(frame(p.s), p.a, SHIP_R)); st.combo = Math.min(16, st.combo + 1); st.comboT = 0;
+      p.alive = false; st.pickups++; fx('cube'); addPts(100 * st.combo, 'CUBE', tubePoint(frame(p.s), p.a, SHIP_R)); st.combo = Math.min(16, st.combo + 1); st.comboT = 0;
       st.energy = clamp(st.energy + 4, 0, 100); showCombo();
     } else p.alive = false;
   }
   if (qs.has('god')) st.energy = Math.max(st.energy, 12);
-  if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); }
+  if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); fx('explode'); }
 }
 
 // ------------------------------------------------------------------ effects
@@ -1116,6 +1119,7 @@ async function startSong(song) {
   if (TEST || !song.path) { res = syntheticSong(); testT0 = perfNow(); }
   else {
     actx = actx || new AudioContext(FILM ? (REPLAY.sr ? { sampleRate: REPLAY.sr } : {}) : { sampleRate: 48000 });
+    if (SFX_ON) sfx.init(actx);
     const buf = await actx.decodeAudioData(await (await fetch(song.path)).arrayBuffer());
     songBuf = buf; songDur = buf.duration; res = analyse(buf);
   }
@@ -1193,6 +1197,7 @@ addEventListener('keydown', e => { if (state === 'entry' && /^[a-zA-Z0-9]$/.test
 
 function finish(complete, why) {
   if (FILM) { state = 'over'; return; }
+  fx('silence');
   if (REC) saveReplay(complete, why);
   state = 'over';
   if (complete && st.brokeAt != null) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
@@ -1220,7 +1225,7 @@ function showBoard() {
   showBoardUntil = perfNow() + 1e9;
 }
 function togglePause() {
-  if (state === 'play') { state = 'paused'; if (actx) actx.suspend(); pausedAt = perfNow(); $('msg').textContent = 'PAUSED — Esc / Start to resume'; $('menu').classList.remove('hidden'); }
+  if (state === 'play') { state = 'paused'; fx('silence'); if (actx) actx.suspend(); pausedAt = perfNow(); $('msg').textContent = 'PAUSED — Esc / Start to resume'; $('menu').classList.remove('hidden'); }
   else if (state === 'paused') { state = 'play'; if (actx) actx.resume(); if (TEST) testT0 += perfNow() - pausedAt; $('menu').classList.add('hidden'); }
 }
 
@@ -1313,6 +1318,7 @@ function frameBody() {
     while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
   }
   draw(now, dt);
+  fx('engine', { playing: state === 'play', speed: st.v, boosting: st.boosting, burnPow: st.burnPow, superCharged: st.burnPow > 1.15, dead: st.dead }); fx('pit', st.inPit && !st.dead);
   updateEnv();
   renderer.render(scene, camera);
   if (st.dead && now - st.deadAt > 1.6) finish(false);
@@ -1320,7 +1326,7 @@ function frameBody() {
   // survive mode: the end of the song is the end of the tunnel
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
-    st.brokeAt = now; st.finishT = now; st.inv = 9; st.shake = 1.0; st.flash = 0.25;
+    st.brokeAt = now; st.finishT = now; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
     $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
   }
