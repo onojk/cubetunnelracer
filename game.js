@@ -419,7 +419,11 @@ function step(inp, now, dt) {
   st.dashT = Math.max(0, st.dashT - dt);
   if (!st.dead) st.a = wrap(st.a + dA);
   const s0 = st.s; st.s += st.v * dt;
-  st.camA += wrap(st.a - st.camA) * Math.min(1, dt * 11);
+  // the camera "makes" the ship's spot the floor after a lag: it holds while you steer or pitch (so you see the climb up
+  // the wall), then rolls the world round ~0.5 s after you let go; the further up the wall, the faster it catches up
+  const camErr = wrap(st.a - st.camA), steering = Math.abs(inp.steer) > 0.1 || Math.abs(st.pitchV) > 1.5;
+  const camK = (steering ? 0.9 : 2.6) + 4.5 * clamp((Math.abs(camErr) - 0.6) / 1.4);
+  st.camA += camErr * Math.min(1, dt * camK);
   st.inv = Math.max(0, st.inv - dt); st.shake *= Math.exp(-dt * 7); st.flash *= Math.exp(-dt * 6);
   st.comboT += dt; if (st.comboT > 4 && st.combo > 1) { st.combo = 1; }
   st.score += st.v * dt * 0.5;
@@ -672,7 +676,7 @@ function draw(now, dt) {
   const camS = st.s - 4.8, Fc = frame(camS), Rc = radial(Fc, st.camA);
   const sh = st.shake;
   const cp = add(add(Fc.C, mul(Rc, RAD - 3.25)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
-  const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA), RAD - 2.6));
+  const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA + wrap(st.a - st.camA) * 0.45), RAD - 2.6));
   camera.position.set(...cp); camera.up.set(...mul(Rc, -1)); camera.lookAt(...look);
   const fovT = 70 + 30 * clamp((st.v - 28) / 55) + (st.boosting ? 7 : 0);
   st.fov += (fovT - st.fov) * Math.min(1, dt * 4); camera.fov = st.fov; camera.updateProjectionMatrix();
