@@ -984,7 +984,7 @@ let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') 
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
-let instOnly = hasInst && localStorage.getItem('ctr_inst') !== 'all';
+const instOnly = hasInst;   // soundtrack = Jonathan's instrumentals only (vocal songs are left out)
 function applyFilter() {
   const keep = songs[sel];
   songs = instOnly ? allSongs.filter(s => s.inst) : allSongs.slice();
@@ -996,7 +996,7 @@ if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat
 { const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
 const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function renderMenu() {
-  $('sound').textContent = hasInst ? `soundtrack: ${instOnly ? 'INSTRUMENTALS (' + songs.length + ')' : 'ALL SONGS (' + songs.length + ')'} — X / I to switch` : '';
+  $('sound').textContent = hasInst ? `soundtrack: ${songs.length} instrumentals` : '';
   $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
   const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
   const cs = songs[sel], tops = { song: lbLoad('ctr_lb_song_' + (cs.path || cs.title))[0], trial: lbLoad('ctr_lb_trial_' + (cs.path || cs.title))[0] };
@@ -1155,10 +1155,9 @@ function frameBody() {
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); if (!inp.left && !inp.right) { inp.up = inp.down = false; } }
   if (state === 'menu' || state === 'over') {
-    if (inp.inst && hasInst) { instOnly = !instOnly; localStorage.setItem('ctr_inst', instOnly ? 'inst' : 'all'); applyFilter(); renderMenu(); }
     if (inp.left || inp.right) { mode = mode === 'trial' ? 'song' : 'trial'; localStorage.setItem('ctr_mode', mode); renderMenu(); }
     // song picking on the pad: D-pad steps (hold = scroll, speeding up), L1 / R1 = previous / next album,
-    // Y = random song, X = instrumentals only / all songs
+    // Y = random song
     const dir = inp.upHeld ? -1 : inp.downHeld ? 1 : 0;
     if (inp.up || inp.down) { sel = (sel + (inp.up ? -1 : 1) + songs.length) % songs.length; menuHold = 0; menuRep = 0.38; renderMenu(); }
     else if (dir) {
@@ -1172,7 +1171,7 @@ function frameBody() {
       sel = i; renderMenu();
     }
     if (inp.rnd || inp.padY) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
-    if (inp.padX && hasInst) { instOnly = !instOnly; localStorage.setItem('ctr_inst', instOnly ? 'inst' : 'all'); applyFilter(); renderMenu(); }
+
     if (inp.ok) startSong(songs[sel]);
     if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'controller: ' + inp.padName + ' — C = set up buttons';
     // attract mode: keep flying the tunnel behind the menu
