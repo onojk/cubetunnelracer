@@ -5,3 +5,5 @@ music
 node_modules/
 vocal_scan.json
 vocal_scan.log
+recordings/
+intro_av.mp4
