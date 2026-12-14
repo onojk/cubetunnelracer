@@ -60,7 +60,7 @@ const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CE
 // rival ships: a smaller delta of art cubes; the last two cells are brake lights, the first is the headlamp nose
 const RC = 0.42, RIVAL_CELLS = [[0, 2 * RC, 0], [0, RC, 0], [0, 0, 0], [0, -RC, 0], [RC, 0, 0], [-RC, 0, 0], [RC, -RC, 0], [-RC, -RC, 0],
   [2 * RC, -RC, 0], [-2 * RC, -RC, 0], [0, -RC, RC], [RC, -1.7 * RC, 0], [-RC, -1.7 * RC, 0]];
-const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, BEACON_MAX = 8 * 3;
+const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, BCN_SHOWN = 4, BCN_CELLS = 20, BEACON_MAX = BCN_SHOWN * BCN_CELLS;
 const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX * 2, N_ALL = I_BCN + BEACON_MAX;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
@@ -743,6 +743,15 @@ function cullSim(now) {
   const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX); pickups.length = 0; pickups.push(...pk2);
   for (let k = pits.length - 1; k >= 0; k--) if (pits[k].s1 < st.s - 12) pits.splice(k, 1);
 }
+// 3D voxel glyphs for the gun upgrades: "X" then the digit, 5 rows tall, centred
+const GLYPH = { X: ['1.1', '1.1', '.1.', '1.1', '1.1'], 2: ['111', '..1', '111', '1..', '111'], 3: ['111', '..1', '111', '..1', '111'], 4: ['1.1', '1.1', '111', '..1', '..1'] };
+const glyphCache = {};
+function glyphCells(n) {
+  if (glyphCache[n]) return glyphCache[n];
+  const out = [];
+  [['X', -2], [n, 2]].forEach(([ch, x0]) => GLYPH[ch].forEach((row, r) => [...row].forEach((v, c) => { if (v === '1') out.push([x0 + c - 1, 2 - r]); })));
+  return (glyphCache[n] = out);
+}
 // ship cubes break off / get beamed back in as energy changes
 function syncAtt(now) {
   const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-(st.w + st.pitchV) * 0.1, -0.85, 0.85);
@@ -830,17 +839,25 @@ function draw(now, dt) {
     putBolt(I_SHOT + 2 * j + 1, P, X, F.T, Z, 0.09, len * 0.8);        // white-hot core
     aGlow[I_SHOT + 2 * j] = 1.5; aGlow[I_SHOT + 2 * j + 1] = 2.6;
   }
-  // ---- beacon buoys: base, mast, pulsing light (blue = one more gun, gold = two more)
+  // ---- gun upgrades: a glowing, spinning 3D "X2" / "X3" / "X4" built from art cubes, showing the guns you'd have if
+  // you fly through it now (blue = one more gun, gold = two more)
   if (!TICKED) for (let k = beacons.length - 1; k >= 0; k--) if (beacons[k].s < st.s - 8) beacons.splice(k, 1);
-  for (let j = 0; j < BEACON_MAX / 3; j++) {
-    const b = beacons[j];
-    for (let q = 0; q < 3; q++) {
-      const idx = I_BCN + j * 3 + q;
-      if (!b || !b.alive || b.s - st.s > 125) { hide(idx); continue; }
-      const F = frame(b.s), R = radial(F, b.a), bob = 0.15 * Math.sin(now * 4 + j);
-      put(idx, add(F.C, mul(R, RAD - 0.5 - q * 0.62 - bob)), cross(F.T, R), F.T, mul(R, -1), q === 2 ? 0.55 : 0.45);
-      aTint.set(b.gold ? [1.8, 1.35, 0.3] : [0.45, 0.8, 1.8], idx * 3);
-      aGlow[idx] = q === 2 ? 1.2 + 0.9 * Math.abs(Math.sin(now * 6)) : 0.6;
+  const shown = beacons.filter(b => b.alive && b.s - st.s < 140 && b.s > st.s - 4).slice(0, BCN_SHOWN);
+  for (let j = 0; j < BCN_SHOWN; j++) {
+    const b = shown[j], base = I_BCN + j * BCN_CELLS;
+    if (!b) { for (let q = 0; q < BCN_CELLS; q++) hide(base + q); continue; }
+    const lvl = Math.min(4, st.phaser + (b.gold ? 2 : 1)), cells = glyphCells(lvl > st.phaser ? lvl : 4);
+    const F = frame(b.s), R = radial(F, b.a), X0 = cross(R, F.T), th = now * 2.6 + j * 1.7;   // X0 = screen-right as you fly at it
+    const xa = add(mul(X0, Math.cos(th)), mul(F.T, Math.sin(th))), za = cross(xa, R);   // spins about the floor's "up"
+    const C = add(F.C, mul(R, RAD - 2.4 - 0.12 * Math.sin(now * 3 + j)));
+    const pulse = 0.5 + 0.5 * Math.sin(now * 7 + j), cs = 0.42, flip = Math.cos(th) < 0 ? -1 : 1;   // two-sided sign: always reads right
+    const tint = b.gold ? [2.6, 1.7, 0.2] : [0.35, 0.9, 2.8];
+    for (let q = 0; q < BCN_CELLS; q++) {
+      const idx = base + q, c = cells[q];
+      if (!c) { hide(idx); continue; }
+      put(idx, add(add(C, mul(xa, flip * c[0] * cs)), mul(R, -c[1] * cs)), xa, mul(R, -1), za, cs * 0.92);   // -R is 'up' off the floor
+      aTint.set(tint, idx * 3);
+      aGlow[idx] = 1.35 + 0.8 * pulse;             // lit up: glows even in the dark sections
     }
   }
   // ---- pickups
