@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cube Tunnel Racer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05040b; overflow: hidden; font-family: "DejaVu Sans Mono", monospace; color: #f2ecff; }
+  canvas { display: block; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  .tl { position: absolute; left: 22px; top: 18px; font-size: 15px; line-height: 1.5; text-shadow: 0 0 6px #000; }
+  .tr { position: absolute; right: 22px; top: 18px; text-align: right; font-size: 15px; line-height: 1.5; text-shadow: 0 0 6px #000; }
+  .big { font-size: 34px; font-weight: bold; letter-spacing: 1px; }
+  #energy { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); width: 420px; height: 12px;
+            border: 1px solid #ffffff66; border-radius: 7px; overflow: hidden; background: #0008; }
+  #energy > div { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3d6e, #ffc23d, #3dffd2); transition: width .08s; }
+  #speedo { position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%); font-size: 14px; opacity: .85; text-shadow: 0 0 6px #000; }
+  #combo { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); font-size: 26px; font-weight: bold; opacity: 0; transition: opacity .2s; text-shadow: 0 0 12px #3dffd2; }
+  #flash { position: fixed; inset: 0; background: #ff2a4a; opacity: 0; pointer-events: none; }
+  #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          background: radial-gradient(ellipse at center, #1a1030cc, #05040bf2); }
+  #menu h1 { font-size: 54px; margin: 0 0 6px; letter-spacing: 3px; text-shadow: 0 0 18px #b06cff; }
+  #menu .sub { opacity: .75; margin-bottom: 26px; }
+  #songs { width: 620px; max-height: 46vh; overflow: hidden; border: 1px solid #ffffff33; border-radius: 8px; background: #0006; }
+  .song { padding: 7px 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song .al { opacity: .55; }
+  .song.sel { background: linear-gradient(90deg, #b06cff55, #3dffd233); }
+  #help { margin-top: 18px; font-size: 13px; opacity: .8; text-align: center; line-height: 1.7; }
+  #msg { margin-top: 14px; font-size: 20px; min-height: 28px; color: #3dffd2; text-align: center; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="hud" class="hidden">
+  <div class="tl"><div class="big" id="score">0</div><div id="best"></div><div id="song"></div></div>
+  <div class="tr"><div class="big" id="time">0:00</div><div id="dist"></div><div id="fps"></div></div>
+  <div id="combo"></div>
+  <div id="speedo"></div>
+  <div id="energy"><div></div></div>
+</div>
+<div id="flash"></div>
+<div id="menu">
+  <h1>CUBE TUNNEL RACER</h1>
+  <div class="sub">every cube is a piece of Jonathan Kendall's art</div>
+  <div id="songs"></div>
+  <div id="msg"></div>
+  <div id="help">
+    pick a song: Up / Down (D-pad) &nbsp;·&nbsp; R = random &nbsp;·&nbsp; start: Enter / A<br>
+    steer: Left / Right &nbsp;·&nbsp; boost: Space / A &nbsp;·&nbsp; brake: Shift / B &nbsp;·&nbsp; dash: Q / E or L1 / R1 &nbsp;·&nbsp; pause: Esc / Start
+  </div>
+</div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

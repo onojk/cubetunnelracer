@@ -1,0 +1,552 @@
+// Cube Tunnel Racer -- every cube is a tile of Jonathan Kendall's art.
+// Fly a cube ship through a winding tunnel of art cubes, built from (and timed to) a song.
+import * as THREE from 'three';
+
+// ------------------------------------------------------------------ constants
+const SP = 1.06, RAD = 5.2, NA = 31, NR = 120, BEHIND = 4 * SP, LEN = NR * SP;
+const SHIP_R = RAD - 1.15, SHIP_HALF = 0.17;
+const OBS_MAX = 1000, PK_MAX = 90, TRAIL_MAX = 90, DEBRIS_MAX = 220;
+const PHYS_DT = 1 / 120, LEAD = 2.2;
+const qs = new URLSearchParams(location.search);
+const TEST = qs.has('test');            // headless test mode: no audio, synthetic beats, auto-steer
+
+// ------------------------------------------------------------------ renderer + scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+const FOG = new THREE.Color(0.02, 0.014, 0.04);
+scene.background = FOG;
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 400);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+
+// ------------------------------------------------------------------ art atlas + instanced cubes
+let ATLAS = { grid: 64, tiles: 3456 };
+try { ATLAS = Object.assign(ATLAS, await (await fetch('atlas.json')).json()); } catch (e) {}
+const tex = await new THREE.TextureLoader().loadAsync('atlas.jpg');
+tex.colorSpace = THREE.NoColorSpace; tex.anisotropy = 4; tex.generateMipmaps = true;
+tex.minFilter = THREE.LinearMipmapLinearFilter;
+
+const geo = new THREE.BoxGeometry(1, 1, 1);
+const faceId = new Float32Array(geo.attributes.position.count);
+for (let i = 0; i < faceId.length; i++) faceId[i] = Math.floor(i / 4);
+geo.setAttribute('faceId', new THREE.BufferAttribute(faceId, 1));
+
+const N_WALL = NR * NA, I_OBS = N_WALL, I_PK = I_OBS + OBS_MAX, I_SHIP = I_PK + PK_MAX;
+const SHIP_CELLS = [];
+{ // the ship: a little delta of art cubes (x = right, y = forward, z = up)
+  const c = 0.44;
+  for (const y of [4, 3, 2, 1, 0, -1]) SHIP_CELLS.push([0, y * c, 0]);
+  for (const x of [1, 2, 3]) for (const s of [-1, 1]) SHIP_CELLS.push([s * x * c, -c, 0]);
+  for (const x of [1, 2]) for (const s of [-1, 1]) SHIP_CELLS.push([s * x * c, 0, 0]);
+  for (const s of [-1, 1]) SHIP_CELLS.push([s * c, c, 0]);
+  SHIP_CELLS.push([0, -c, c], [0, -2 * c, c], [0, c, c * 0.9]);
+  for (const s of [-1, 1]) SHIP_CELLS.push([s * c, -2 * c, 0]);
+}
+const I_TRAIL = I_SHIP + SHIP_CELLS.length, I_DEB = I_TRAIL + TRAIL_MAX, N_ALL = I_DEB + DEBRIS_MAX;
+
+const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3);
+for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
+const setTint = (a, b, rgb) => { for (let i = a; i < b; i++) aTint.set(rgb, i * 3); };
+setTint(I_OBS, I_PK, [1.25, 0.38, 0.16]);      // obstacles burn warm
+setTint(I_PK, I_SHIP, [0.5, 1.0, 0.95]);      // pickups burn cyan
+setTint(I_SHIP, I_TRAIL, [1, 1, 1]);
+setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
+geo.setAttribute('aTile', new THREE.InstancedBufferAttribute(aTile, 1));
+const glowAttr = new THREE.InstancedBufferAttribute(aGlow, 1); glowAttr.setUsage(THREE.DynamicDrawUsage);
+geo.setAttribute('aGlow', glowAttr);
+geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(aTint, 3));
+
+const mat = new THREE.ShaderMaterial({
+  uniforms: { map: { value: tex }, uGrid: { value: ATLAS.grid }, uTiles: { value: ATLAS.tiles },
+              uFog: { value: FOG }, uDensity: { value: 0.016 }, uFlash: { value: 0 } },
+  vertexShader: /* glsl */`
+    attribute float faceId; attribute float aTile; attribute float aGlow; attribute vec3 aTint;
+    uniform float uGrid; uniform float uTiles;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint;
+    void main() {
+      float t = mod(aTile * 6.0 + faceId, uTiles);
+      float col = mod(t, uGrid), row = floor(t / uGrid);
+      float ins = 0.04;
+      vUv = vec2((col + ins + uv.x * (1.0 - 2.0 * ins)) / uGrid,
+                 1.0 - (row + 1.0) / uGrid + (ins + uv.y * (1.0 - 2.0 * ins)) / uGrid);
+      mat4 m = modelMatrix * instanceMatrix;
+      vec4 w = m * vec4(position, 1.0);
+      vW = w.xyz; vN = normalize(mat3(m) * normal);
+      vGlow = aGlow; vTint = aTint;
+      gl_Position = projectionMatrix * viewMatrix * w;
+    }`,
+  fragmentShader: /* glsl */`
+    uniform sampler2D map; uniform vec3 uFog; uniform float uDensity; uniform float uFlash;
+    varying vec2 vUv; varying vec3 vN; varying vec3 vW; varying float vGlow; varying vec3 vTint;
+    void main() {
+      vec3 tx = texture2D(map, vUv).rgb;
+      vec3 v = cameraPosition - vW; float d = length(v); v /= d;
+      float lit = 0.22 + 0.62 * abs(dot(normalize(vN), v));
+      vec3 c = tx * lit + tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22;
+      float fog = 1.0 - exp(-d * uDensity);
+      c = mix(c, uFog, clamp(fog, 0.0, 1.0));
+      c = mix(c, vec3(1.0, 0.16, 0.3), uFlash);
+      gl_FragColor = vec4(c, 1.0);
+    }`,
+});
+const mesh = new THREE.InstancedMesh(geo, mat, N_ALL);
+mesh.frustumCulled = false;
+mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(mesh);
+const M = mesh.instanceMatrix.array;
+
+function put(i, p, X, Y, Z, s) {        // basis columns X,Y,Z (unit), uniform scale s
+  const o = i * 16;
+  M[o] = X[0] * s; M[o + 1] = X[1] * s; M[o + 2] = X[2] * s; M[o + 3] = 0;
+  M[o + 4] = Y[0] * s; M[o + 5] = Y[1] * s; M[o + 6] = Y[2] * s; M[o + 7] = 0;
+  M[o + 8] = Z[0] * s; M[o + 9] = Z[1] * s; M[o + 10] = Z[2] * s; M[o + 11] = 0;
+  M[o + 12] = p[0]; M[o + 13] = p[1]; M[o + 14] = p[2]; M[o + 15] = 1;
+}
+function hide(i) { const o = i * 16; M.fill(0, o, o + 16); M[o + 14] = -9999; M[o + 15] = 1; aGlow[i] = 0; }
+for (let i = 0; i < N_ALL; i++) hide(i);
+
+// ------------------------------------------------------------------ tiny vector helpers
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const wrap = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ------------------------------------------------------------------ the tube (same recipe as the Cube Tunnel film, stretched for speed)
+let TK = { a: 7, b: 3, c: 5, d: 2, k: 1.7, p1: 0, p2: 1, p3: 2, p4: 0 };
+function centre(s) {
+  const k = TK.k;
+  return [TK.a * Math.sin(s / (31 * k) + TK.p1) + TK.b * Math.sin(s / (13 * k) + TK.p2), s,
+          TK.c * Math.sin(s / (23 * k) + TK.p3) + TK.d * Math.sin(s / (9 * k) + TK.p4)];
+}
+const UPW = [0, 0, 1];
+function frame(s) {
+  const T = norm(sub(centre(s + 0.05), centre(s - 0.05)));
+  const N1 = norm(cross(T, UPW)), N2 = cross(N1, T);
+  return { C: centre(s), T, N1, N2 };
+}
+const radial = (F, a) => add(mul(F.N1, Math.cos(a)), mul(F.N2, Math.sin(a)));
+const tubePoint = (F, a, r) => add(F.C, mul(radial(F, a), r));
+
+// ------------------------------------------------------------------ audio + beat map
+let actx = null, analyser = null, songBuf = null, srcNode = null, t0 = 0, songDur = 0;
+let onsets = [], strengths = [], intensity = null, intRate = 20;   // intensity sampled at 20 Hz
+function analyse(buf) {
+  const sr = buf.sampleRate, n = buf.length, hop = 1024;
+  const ch = [buf.getChannelData(0), buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0)];
+  const nf = Math.floor(n / hop), E = new Float32Array(nf), L = new Float32Array(nf);
+  let lp = 0; const al = 1 - Math.exp(-2 * Math.PI * 150 / sr);
+  for (let f = 0; f < nf; f++) {
+    let e = 0, el = 0;
+    for (let i = f * hop, j = i + hop; i < j; i++) { const x = 0.5 * (ch[0][i] + ch[1][i]); e += x * x; lp += al * (x - lp); el += lp * lp; }
+    E[f] = Math.log(1e-7 + e / hop); L[f] = Math.log(1e-7 + el / hop);
+  }
+  const flux = new Float32Array(nf);
+  for (let f = 1; f < nf; f++) flux[f] = Math.max(0, E[f] - E[f - 1]) + 1.4 * Math.max(0, L[f] - L[f - 1]);
+  const fps = sr / hop, W = Math.round(fps * 0.5);
+  const pk = [], st = [];
+  let last = -1e9;
+  for (let f = W; f < nf - W; f++) {
+    let m = 0, m2 = 0;
+    for (let k = f - W; k <= f + W; k++) { m += flux[k]; m2 += flux[k] * flux[k]; }
+    m /= 2 * W + 1; const sd = Math.sqrt(Math.max(0, m2 / (2 * W + 1) - m * m));
+    if (flux[f] > m + 1.2 * sd && flux[f] >= flux[f - 1] && flux[f] >= flux[f + 1] && f - last > fps * 0.11) {
+      pk.push(f / fps); st.push(flux[f] - m); last = f;
+    }
+  }
+  // section intensity: smoothed loudness, normalised 0..1
+  const ni = Math.floor(songDur * intRate), I = new Float32Array(ni);
+  for (let i = 0; i < ni; i++) { const f = Math.min(nf - 1, Math.floor(i / intRate * fps)); I[i] = E[f]; }
+  const sm = new Float32Array(ni), w = intRate * 2;
+  for (let i = 0; i < ni; i++) { let a = 0, c = 0; for (let k = Math.max(0, i - w); k < Math.min(ni, i + w); k++) { a += I[k]; c++; } sm[i] = a / c; }
+  const sorted = Array.from(sm).sort((a, b) => a - b), lo = sorted[Math.floor(ni * 0.05)], hi = sorted[Math.floor(ni * 0.97)];
+  for (let i = 0; i < ni; i++) sm[i] = clamp((sm[i] - lo) / (hi - lo + 1e-6));
+  const smax = Math.max(...st, 1e-6);
+  return { onsets: pk, strengths: st.map(v => v / smax), intensity: sm };
+}
+const intensityAt = (t) => intensity ? intensity[clamp(Math.floor(t * intRate), 0, intensity.length - 1)] : 0.5;
+
+function syntheticSong(dur = 90) {        // test mode: 128 BPM grid with a build
+  songDur = dur; const pk = [], st = [], spb = 60 / 128;
+  for (let t = 1; t < dur; t += spb / 2) { pk.push(t); st.push((Math.round(t / spb * 2) % 2 === 0) ? 1 : 0.5); }
+  const I = new Float32Array(dur * intRate); for (let i = 0; i < I.length; i++) I[i] = 0.5 + 0.5 * Math.sin(i / intRate / 9);
+  return { onsets: pk, strengths: st, intensity: I };
+}
+
+let bassMax = 1e-3; const fbuf = new Uint8Array(64);
+function liveBass() {
+  if (!analyser) return TEST ? 0.5 + 0.5 * Math.sin(perfNow() * 8) : 0;
+  analyser.getByteFrequencyData(fbuf);
+  let b = 0; for (let i = 1; i < 6; i++) b += fbuf[i];
+  bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax);
+}
+const perfNow = () => performance.now() / 1000;
+let testT0 = 0, pausedAt = 0;
+const songTime = () => TEST ? perfNow() - testT0 : (actx ? actx.currentTime - t0 : 0);
+
+// ------------------------------------------------------------------ event plan (obstacles + pickup trails) from the beat map
+let plan = [], planIdx = 0;
+function makePlan(seed) {
+  let r = seed >>> 0; const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const ev = []; let last = 2.5 - 9, prevGap = -Math.PI / 2;
+  for (let k = 0; k < onsets.length; k++) {
+    const t = onsets[k]; if (t < 3.2 || t > songDur - 2) continue;
+    const prog = t / songDur, I = intensityAt(t), diff = clamp(0.3 * prog + 0.7 * I);
+    const gapT = lerp(1.7, 0.62, diff);
+    if (t - last < gapT || strengths[k] < 0.18) continue;
+    const kind = diff > 0.75 && rnd() < 0.35 ? 'bars' : diff > 0.55 && rnd() < 0.3 ? 'twin' : rnd() < 0.25 ? 'half' : 'gap';
+    const reach = Math.min(2.4, (t - last) * 2.6);
+    const g = wrap(prevGap + (rnd() * 2 - 1) * reach);
+    const spin = diff > 0.6 && rnd() < 0.35 ? (rnd() < 0.5 ? -1 : 1) * lerp(0.35, 0.9, diff) : 0;
+    let arcs;
+    const gh = lerp(0.95, 0.52, diff);
+    if (kind === 'gap') arcs = [[g + Math.PI, Math.PI - gh]];
+    else if (kind === 'half') arcs = [[g + Math.PI, Math.PI / 2]];
+    else if (kind === 'twin') arcs = [[g + Math.PI / 2, lerp(0.9, 1.15, diff)], [g - Math.PI / 2, lerp(0.9, 1.15, diff)]];
+    else { const o = rnd() * 2; arcs = [0, 1, 2].map(j => [g + Math.PI / 3 + j * 2 * Math.PI / 3 + 0 * o, lerp(0.55, 0.72, diff)]); }
+    // pickups: a little trail of cubes leading toward this obstacle's safe line
+    const n = 5, ta = last + 0.25, tb = t - 0.3;
+    if (tb - ta > 0.5) for (let j = 0; j < n; j++) {
+      const u = (j + 1) / (n + 1); ev.push({ t: lerp(ta, tb, u), type: 'pk', a: wrap(prevGap + wrap(g - prevGap) * u) });
+    }
+    ev.push({ t, type: 'obs', arcs, spin, kind, safe: g });
+    last = t; prevGap = g;
+  }
+  ev.sort((a, b) => a.t - b.t);
+  return ev;
+}
+
+// ------------------------------------------------------------------ game state
+const st = {};
+function resetState() {
+  Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
+    lastPick: 0, inv: 0, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    pickups: 0, hits: 0, fov: 72 });
+  obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
+  for (let i = I_OBS; i < N_ALL; i++) if (i < I_SHIP || i >= I_TRAIL) hide(i);
+  trailHead = 0; debHead = 0; debris.length = 0; planIdx = 0;
+}
+const obstacles = [], pickups = [], debris = [];
+let obsFree = [], trailHead = 0, debHead = 0;
+const trail = Array.from({ length: TRAIL_MAX }, () => ({ p: [0, 0, -9999], t: -9 }));
+
+function spawn(ev, now) {
+  const s = st.s + st.v * (ev.t - now);
+  if (ev.type === 'pk') {
+    const slot = pickups.length < PK_MAX ? pickups.length : -1; if (slot < 0) return;
+    pickups.push({ s, a: ev.a, alive: true, slot: 0 });
+    pickups.forEach((p, i) => p.slot = i);
+    return;
+  }
+  const cubes = [];
+  for (const [c, hw] of ev.arcs) for (const r of [RAD - 0.55, RAD - 1.6, RAD - 2.65]) {
+    const n = Math.max(1, Math.ceil(2 * hw * r / (SP * 0.98)));
+    for (let j = 0; j < n; j++) {
+      if (!obsFree.length) break;
+      const off = -hw + (j + 0.5) * (2 * hw / n);
+      cubes.push({ i: obsFree.pop(), off, c, r, spin: [Math.random() * 6 - 3, Math.random() * 6 - 3], fly: Math.random() });
+    }
+  }
+  obstacles.push({ s, safe: ev.safe, arcs: ev.arcs.map(x => [...x]), spin: ev.spin, born: now, cubes, smashed: -1, passed: false });
+}
+
+// ------------------------------------------------------------------ input (keyboard + gamepad, remappable later)
+const PAD_DEFAULT = { left: 14, right: 15, up: 12, down: 13, boost: 0, brake: 1, dashL: 4, dashR: 5, pause: 9, axis: 0, dead: 0.3 };
+let PAD = PAD_DEFAULT;
+try { PAD = Object.assign({}, PAD_DEFAULT, JSON.parse(localStorage.getItem('ctr_pad') || '{}')); } catch (e) {}
+const keys = new Set(); const pressed = new Set();
+addEventListener('keydown', e => { if (!keys.has(e.code)) pressed.add(e.code); keys.add(e.code); if (['ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault(); resumeAudio(); });
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('pointerdown', resumeAudio);
+function resumeAudio() { if (actx && actx.state === 'suspended' && state === 'play') actx.resume(); }
+let padPrev = [];
+function readInput() {
+  const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) : [];
+  const gp = pads[0]; const b = (i) => gp && gp.buttons[i] && gp.buttons[i].pressed;
+  const edge = (i) => b(i) && !padPrev[i];
+  const ax = gp ? (gp.axes[PAD.axis] || 0) : 0;
+  const steer = clamp((keys.has('ArrowRight') || keys.has('KeyD') || b(PAD.right) ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') || b(PAD.left) ? 1 : 0)
+    + (Math.abs(ax) > PAD.dead ? ax : 0), -1, 1);
+  const inp = {
+    steer,
+    boost: keys.has('Space') || keys.has('KeyW') || b(PAD.boost),
+    brake: keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyS') || b(PAD.brake),
+    dashL: pressed.has('KeyQ') || edge(PAD.dashL), dashR: pressed.has('KeyE') || edge(PAD.dashR),
+    pause: pressed.has('Escape') || pressed.has('KeyP') || edge(PAD.pause),
+    up: pressed.has('ArrowUp') || edge(PAD.up), down: pressed.has('ArrowDown') || edge(PAD.down),
+    ok: pressed.has('Enter') || pressed.has('Space') || edge(PAD.boost), back: pressed.has('Escape') || edge(PAD.brake),
+    rnd: pressed.has('KeyR') || edge(3), padName: gp ? gp.id : '',
+  };
+  padPrev = gp ? gp.buttons.map(x => x.pressed) : [];
+  pressed.clear();
+  return inp;
+}
+
+// ------------------------------------------------------------------ physics step
+function step(inp, now, dt) {
+  const prog = clamp(now / songDur), I = intensityAt(now);
+  const vBase = 32 + 20 * prog + 14 * I;
+  st.boosting = inp.boost && st.energy > 4 && !st.dead;
+  let target = vBase * (st.boosting ? 1.65 : 1) * (inp.brake ? 0.55 : 1);
+  if (st.dead) target = 0;
+  st.v += (target - st.v) * Math.min(1, dt * (st.boosting ? 2.4 : 1.7));
+  st.energy = clamp(st.energy + (st.boosting ? -14 : 3.5) * dt, 0, 100);
+  // steering: right on the stick moves the ship right on screen (increasing angle -- verified in the headless test)
+  const om = 3.7 * (0.9 + 0.25 * clamp((st.v - 30) / 40));
+  st.w += (inp.steer * om - st.w) * Math.min(1, dt * 30);
+  st.dashCd = Math.max(0, st.dashCd - dt);
+  if ((inp.dashL || inp.dashR) && st.dashCd === 0 && !st.dead) { st.dashT = 0.12; st.dashDir = inp.dashR ? 1 : -1; st.dashCd = 0.5; }
+  let dA = st.w * dt;
+  if (st.dashT > 0) { dA += st.dashDir * 8.2 * dt; st.dashT -= dt; }
+  if (!st.dead) st.a = wrap(st.a + dA);
+  const s0 = st.s; st.s += st.v * dt;
+  st.camA += wrap(st.a - st.camA) * Math.min(1, dt * 11);
+  st.inv = Math.max(0, st.inv - dt); st.shake *= Math.exp(-dt * 7); st.flash *= Math.exp(-dt * 6);
+  st.comboT += dt; if (st.comboT > 4 && st.combo > 1) { st.combo = 1; }
+  st.score += st.v * dt * 0.5;
+  // obstacles crossed this step
+  for (const o of obstacles) {
+    if (o.passed || !(s0 < o.s && st.s >= o.s)) continue;
+    o.passed = true;
+    const tl = now - o.born;
+    let hit = false;
+    for (const [c, hw] of o.arcs) if (Math.abs(wrap(st.a - (c + o.spin * tl))) < hw + SHIP_HALF) hit = true;
+    if (hit && st.inv === 0 && !st.dead) {
+      st.energy -= 22; st.v *= 0.5; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
+      o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 26, 9);
+    } else if (!hit) { st.score += 50 * st.combo; }
+  }
+  for (const p of pickups) {
+    if (!p.alive || !(s0 < p.s && st.s >= p.s)) continue;
+    if (Math.abs(wrap(st.a - p.a)) < 0.34) {
+      p.alive = false; st.pickups++; st.score += 100 * st.combo; st.combo = Math.min(16, st.combo + 1); st.comboT = 0;
+      st.energy = clamp(st.energy + 4, 0, 100); showCombo();
+    } else p.alive = false;
+  }
+  if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; shipBurst(); }
+}
+
+// ------------------------------------------------------------------ effects
+function burst(p, n, sp) {
+  for (let k = 0; k < n; k++) {
+    const i = debHead; debHead = (debHead + 1) % DEBRIS_MAX;
+    debris[i] = { p: [...p], v: mul(norm([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]), sp * (0.4 + Math.random())),
+                  t: 0, life: 0.8 + Math.random() * 0.7, sc: 0.18 + Math.random() * 0.25, r: [Math.random() * 6, Math.random() * 6] };
+  }
+}
+function shipBurst() { burst(tubePoint(frame(st.s), st.a, SHIP_R), 60, 12); }
+let comboTimer = 0;
+function showCombo() { const el = document.getElementById('combo'); el.textContent = st.combo > 1 ? `x${st.combo}` : '+100'; el.style.opacity = 1; comboTimer = 0.6; }
+
+// ------------------------------------------------------------------ draw everything for this frame
+let twPh = new Float32Array(N_WALL).map(() => Math.random() * 6.28), twF = new Float32Array(N_WALL).map(() => 1 + Math.random() * 4);
+let lastOnsetIdx = 0;
+function draw(now, dt) {
+  const bass = liveBass();
+  while (lastOnsetIdx < onsets.length - 1 && onsets[lastOnsetIdx + 1] <= now) lastOnsetIdx++;
+  const sinceBeat = onsets.length ? now - onsets[lastOnsetIdx] : 1;
+  const pulse = Math.exp(-sinceBeat * 7) * (0.5 + 0.5 * bass);
+  // ---- wall rings (recycled around the ship)
+  const base = st.s - BEHIND, twist = 0.05;
+  for (let r = 0; r < NR; r++) {
+    let s = ((r * SP - base) % LEN + LEN) % LEN + base;
+    const F = frame(s);
+    const ahead = s - st.s, grow = clamp((LEN - BEHIND - ahead) / 10);
+    const wave = Math.exp(-(((ahead - sinceBeat * 160) / 4) ** 2)) * (0.4 + 0.6 * bass);
+    for (let k = 0; k < NA; k++) {
+      const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s;
+      const R = radial(F, a), X = cross(F.T, R), Z = mul(R, -1);
+      put(i, add(F.C, mul(R, RAD)), X, F.T, Z, SP * 0.97 * grow);
+      const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.55 : 0;
+      aGlow[i] = clamp(0.1 + tw + 0.85 * wave + 0.15 * pulse) * clamp(1.2 - ahead / 110);
+    }
+  }
+  // ---- obstacles: fly in out of the wall, sit, smash
+  const keep = [];
+  for (const o of obstacles) {
+    const F = frame(o.s), ahead = o.s - st.s, tl = now - o.born;
+    const asm = clamp((90 - ahead) / 38);
+    const sm = o.smashed >= 0 ? now - o.smashed : -1;
+    for (const c of o.cubes) {
+      const ang = c.c + o.spin * tl + c.off;
+      const e = clamp(asm * 1.3 - c.fly * 0.3); const ee = e * e * (3 - 2 * e);
+      const r = lerp(RAD + 0.2, c.r, ee);
+      let p = add(F.C, mul(radial(F, ang), r));
+      const R = radial(F, ang); let X = cross(F.T, R), Z = mul(R, -1), Y = F.T;
+      const spinA = (1 - ee) * c.spin[0] * 3;
+      if (spinA) { X = norm(add(mul(X, Math.cos(spinA)), mul(Z, Math.sin(spinA)))); Z = cross(X, Y); }
+      let sc = SP * 0.94 * (0.4 + 0.6 * ee);
+      if (sm >= 0) { p = add(p, add(mul(R, -sm * 9), mul(F.T, sm * 14 * (c.fly - 0.3)))); sc *= clamp(1 - sm * 1.4); }
+      put(c.i, p, X, Y, Z, sc);
+      aGlow[c.i] = clamp(0.75 + 0.35 * pulse + 0.4 * (1 - ee), 0, 1.4) * clamp(1.3 - ahead / 110);
+    }
+    if (ahead < -12 || (sm > 0.8)) { for (const c of o.cubes) { hide(c.i); obsFree.push(c.i); } } else keep.push(o);
+  }
+  obstacles.length = 0; obstacles.push(...keep);
+  // ---- pickups
+  for (let j = 0; j < PK_MAX; j++) hide(I_PK + j);
+  const pk2 = pickups.filter(p => p.s - st.s > -6 && (p.alive || st.s - p.s < 0)).slice(0, PK_MAX);
+  pickups.length = 0; pickups.push(...pk2);
+  pickups.forEach((p, j) => {
+    if (!p.alive) return;
+    const F = frame(p.s), R = radial(F, p.a), sp = now * 3 + j;
+    const X = norm(add(mul(cross(F.T, R), Math.cos(sp)), mul(F.T, Math.sin(sp)))), Z = mul(R, -1), Y = cross(Z, X);
+    put(I_PK + j, add(F.C, mul(R, SHIP_R)), X, Y, Z, 0.5 + 0.12 * pulse);
+    aGlow[I_PK + j] = 0.9 + 0.4 * pulse;
+  });
+  // ---- ship
+  const Fs = frame(st.s), Rs = radial(Fs, st.a), bank = clamp(-st.w * 0.11, -0.5, 0.5) - (st.dashT > 0 ? st.dashDir * 0.6 : 0);
+  let X0 = cross(Fs.T, Rs), Z0 = mul(Rs, -1);
+  const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
+  const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
+  SHIP_CELLS.forEach(([lx, ly, lz], j) => {
+    if (st.dead) { hide(I_SHIP + j); return; }
+    const p = add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz));
+    put(I_SHIP + j, p, X, Fs.T, Z, 0.42);
+    aGlow[I_SHIP + j] = (st.inv > 0 && Math.floor(now * 20) % 2) ? 0 : 0.55 + 0.25 * pulse + (st.boosting ? 0.3 : 0);
+  });
+  // ---- engine trail (left behind in world space)
+  if (!st.dead) for (const sx of [-0.44, 0.44]) {
+    const t = trail[trailHead]; trailHead = (trailHead + 1) % TRAIL_MAX;
+    t.p = add(add(shipP, mul(X, sx)), mul(Fs.T, -1.1)); t.t = now; t.big = st.boosting;
+  }
+  trail.forEach((t, j) => {
+    const age = now - t.t, life = t.big ? 0.5 : 0.3;
+    if (age > life) { hide(I_TRAIL + j); return; }
+    put(I_TRAIL + j, t.p, X, Fs.T, Z, (t.big ? 0.3 : 0.2) * (1 - age / life));
+    aGlow[I_TRAIL + j] = 1.2 * (1 - age / life);
+  });
+  // ---- debris
+  for (let j = 0; j < DEBRIS_MAX; j++) {
+    const d = debris[j];
+    if (!d || d.t > d.life) { hide(I_DEB + j); continue; }
+    d.t += dt; d.p = add(d.p, mul(d.v, dt)); d.v = mul(d.v, Math.exp(-dt * 1.5));
+    const a1 = d.r[0] * d.t * 3, a2 = d.r[1] * d.t * 3;
+    const Xd = [Math.cos(a1), Math.sin(a1), 0], Yd = norm([-Math.sin(a1) * Math.cos(a2), Math.cos(a1) * Math.cos(a2), Math.sin(a2)]);
+    put(I_DEB + j, d.p, Xd, Yd, cross(Xd, Yd), d.sc * (1 - d.t / d.life));
+    aGlow[I_DEB + j] = 1.1 * (1 - d.t / d.life);
+  }
+  mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true;
+
+  // ---- camera: behind and above the ship, "down" is the wall under the ship
+  const camS = st.s - 4.0, Fc = frame(camS), Rc = radial(Fc, st.camA);
+  const sh = st.shake;
+  const cp = add(add(Fc.C, mul(Rc, RAD - 2.75)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
+  const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA), RAD - 2.6));
+  camera.position.set(...cp); camera.up.set(...mul(Rc, -1)); camera.lookAt(...look);
+  const fovT = 70 + 30 * clamp((st.v - 28) / 55) + (st.boosting ? 7 : 0);
+  st.fov += (fovT - st.fov) * Math.min(1, dt * 4); camera.fov = st.fov; camera.updateProjectionMatrix();
+  mat.uniforms.uFlash.value = st.flash * 0.5;
+}
+
+// ------------------------------------------------------------------ menu, loading, HUD
+const $ = (id) => document.getElementById(id);
+let songs = [], sel = 0, state = 'menu', curSong = null;
+try { songs = await (await fetch('songs.json')).json(); } catch (e) { songs = []; }
+if (!songs.length) songs = [{ album: 'test', title: 'synthetic beat', path: '' }];
+{ const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
+function renderMenu() {
+  const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
+  box.innerHTML = songs.slice(start, start + rows).map((s, j) =>
+    `<div class="song ${start + j === sel ? 'sel' : ''}">${s.title} <span class="al">— ${s.album}</span></div>`).join('');
+}
+renderMenu();
+const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+const bestKey = () => 'ctr_best_' + (curSong ? curSong.path || curSong.title : '');
+
+async function startSong(song) {
+  curSong = song; state = 'loading'; $('msg').textContent = 'loading ' + song.title + ' …';
+  let res;
+  if (TEST || !song.path) { res = syntheticSong(); testT0 = perfNow(); }
+  else {
+    actx = actx || new AudioContext();
+    const buf = await actx.decodeAudioData(await (await fetch(song.path)).arrayBuffer());
+    songBuf = buf; songDur = buf.duration; res = analyse(buf);
+  }
+  onsets = res.onsets; strengths = res.strengths; intensity = res.intensity;
+  let h = 0; for (const ch of song.title + song.album) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
+  TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
+  plan = makePlan(h); resetState();
+  if (!TEST && song.path) {
+    if (srcNode) try { srcNode.stop(); } catch (e) {}
+    srcNode = actx.createBufferSource(); srcNode.buffer = songBuf;
+    analyser = actx.createAnalyser(); analyser.fftSize = 128;
+    srcNode.connect(analyser); analyser.connect(actx.destination);
+    await actx.resume(); t0 = actx.currentTime + 0.05; srcNode.start(t0);
+    srcNode.onended = () => { if (state === 'play') finish(true); };
+  }
+  $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
+  $('song').textContent = song.title; $('best').textContent = 'best ' + (localStorage.getItem(bestKey()) || 0);
+  state = 'play';
+}
+function finish(complete) {
+  state = 'over';
+  const sc = Math.round(st.score), best = Math.max(sc, +(localStorage.getItem(bestKey()) || 0));
+  localStorage.setItem(bestKey(), best);
+  if (srcNode && !complete) try { srcNode.stop(); } catch (e) {}
+  $('menu').classList.remove('hidden');
+  $('msg').innerHTML = `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits<br>` +
+    `<span style="font-size:14px;opacity:.8">Enter / A = race again · arrows = pick another song</span>`;
+}
+function togglePause() {
+  if (state === 'play') { state = 'paused'; if (actx) actx.suspend(); pausedAt = perfNow(); $('msg').textContent = 'PAUSED — Esc / Start to resume'; $('menu').classList.remove('hidden'); }
+  else if (state === 'paused') { state = 'play'; if (actx) actx.resume(); if (TEST) testT0 += perfNow() - pausedAt; $('menu').classList.add('hidden'); }
+}
+
+// ------------------------------------------------------------------ main loop
+let prevT = perfNow(), acc = 0, fpsAcc = 0, fpsN = 0, fpsShow = 0;
+function loop() {
+  requestAnimationFrame(loop);
+  const tNow = perfNow(); let dt = Math.min(0.1, tNow - prevT); prevT = tNow;
+  fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fpsShow = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+  const inp = readInput();
+  if (state === 'menu' || state === 'over') {
+    if (inp.up) { sel = (sel - 1 + songs.length) % songs.length; renderMenu(); }
+    if (inp.down) { sel = (sel + 1) % songs.length; renderMenu(); }
+    if (inp.rnd) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
+    if (inp.ok) startSong(state === 'over' && curSong ? (songs[sel] === curSong ? curSong : songs[sel]) : songs[sel]);
+    if (inp.padName && state === 'menu') $('msg').textContent = 'controller: ' + inp.padName;
+    // attract mode: keep flying the tunnel behind the menu
+    if (!st.s && st.s !== 0) resetState();
+    st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
+    draw(tNow, dt); renderer.render(scene, camera); return;
+  }
+  if (state === 'loading') { draw(tNow, dt); renderer.render(scene, camera); return; }
+  if (inp.pause) { togglePause(); }
+  if (state === 'paused') { renderer.render(scene, camera); return; }
+  const now = songTime();
+  if (TEST) { // auto-pilot for headless tests: steer toward the next obstacle's safe line
+    const o = obstacles.filter(o => !o.passed).sort((a, b) => a.s - b.s)[0];
+    const nx = plan.slice(planIdx).find(e => e.type === 'obs');
+    const tgt = o ? o.safe + o.spin * (now - o.born + (o.s - st.s) / st.v) : nx ? nx.safe : -Math.PI / 2;
+    inp.steer = qs.get('test') === 'right' ? 1 : clamp(wrap(tgt - st.a) * 3, -1, 1);
+    inp.boost = Math.sin(now * 0.7) > 0.6;
+  }
+  while (planIdx < plan.length && plan[planIdx].t - LEAD <= now) spawn(plan[planIdx++], now);
+  acc += dt;
+  while (acc >= PHYS_DT) { step(inp, now, PHYS_DT); acc -= PHYS_DT; }
+  draw(now, dt);
+  renderer.render(scene, camera);
+  if (st.dead && now - st.deadAt > 1.6) finish(false);
+  if (TEST && now > songDur) finish(true);
+  // HUD
+  $('score').textContent = Math.round(st.score).toLocaleString();
+  $('time').textContent = `${fmt(Math.max(0, now))} / ${fmt(songDur)}`;
+  $('dist').textContent = `${Math.round(st.s)} m`;
+  $('fps').textContent = `${fpsShow} fps`;
+  $('speedo').textContent = `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}`;
+  $('energy').firstElementChild.style.width = st.energy + '%';
+  $('flash').style.opacity = st.flash * 0.35;
+  comboTimer -= dt; if (comboTimer < 0) $('combo').style.opacity = 0;
+}
+resetState();
+if (TEST) startSong(songs[sel]);
+loop();
+window.__ctr = { rightIsRight: () => { const F = frame(st.s); const p0 = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera), p1 = new THREE.Vector3(...tubePoint(F, st.a + 0.3, SHIP_R)).project(camera); return p1.x > p0.x; }, shipNDC: () => { const F = frame(st.s); const p = new THREE.Vector3(...tubePoint(F, st.a, SHIP_R)).project(camera); return [p.x, p.y]; }, st, get state() { return state; }, obstacles, plan: () => plan };
