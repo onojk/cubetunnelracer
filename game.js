@@ -429,6 +429,8 @@ function readInput() {
     rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire,
     dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
+    upHeld: keys.has('ArrowUp') || !!h.up, downHeld: keys.has('ArrowDown') || !!h.down,
+    lb: pressed.has('PageUp') || e.dashL, rb: pressed.has('PageDown') || e.dashR, padY: e.lights, padX: e.fire,
   };
   pressed.clear();
   return inp;
@@ -497,14 +499,20 @@ function rivalStep(r, now, dt, vBase) {
   // speed: contenders are rubber-banded to keep the race close; stragglers just plod
   let tv = vBase * r.pace * (0.6 + 0.4 * r.att.filter(Boolean).length / RCN);
   if (r.kind === 'contender') {
-    const gap = r.s - st.s;
-    tv *= gap > 160 ? 0.92 : gap < -40 ? 1.32 : gap < 0 ? 1.12 : 1;
-    if (Math.sin(now * 0.31 + r.wob) > 0.92) tv *= 1.4;      // occasional burns
+    // contenders hunt you: each one tries to sit just behind you (4 / 14 / 26 m), matching your real speed (afterburner
+    // included) plus a catch-up push that grows with the distance. Slack off and their own pace (faster than your cruise)
+    // carries them past; only steady burning, clean lines and phaser hits keep them behind you.
+    const gap = r.s - st.s, want = st.s - [4, 14, 26][r.i];
+    const err = want - r.s;                                  // > 0: they're behind where they want to be
+    if (err > 0) tv = Math.max(tv, st.v * 0.98 + Math.min(err, 60) * 0.55);
+    else if (gap > 140) tv *= 0.9;                           // don't vanish over the horizon either
+    if (Math.sin(now * 0.31 + r.wob) > 0.92) tv *= 1.25;     // occasional burns
+    tv = Math.min(tv, vBase * 2.4);
   }
   const braking = o && o.s - r.s < 14 && obsBlocks(o, r.a, now - o.born) ? 1 : 0;
   if (braking) tv *= 0.7;
   r.braking = braking || tv < r.v - 2 ? 1 : Math.max(0, r.braking - dt * 3);
-  r.v += (tv - r.v) * Math.min(1, dt * 1.6);
+  r.v += (tv - r.v) * Math.min(1, dt * (r.kind === 'contender' ? 2.6 : 1.6));
   r.s += r.v * dt;
   if (r.s > FINISH + 40) r.s = FINISH + 40;
   // rivals hit obstacles too (stragglers more often)
@@ -971,6 +979,7 @@ function draw(now, dt) {
 // ------------------------------------------------------------------ menu, loading, HUD
 const $ = (id) => document.getElementById(id);
 let darkZones = [];
+let menuHold = 0, menuRep = 0;
 let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
@@ -987,7 +996,7 @@ if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat
 { const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
 const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function renderMenu() {
-  $('sound').textContent = hasInst ? `soundtrack: ${instOnly ? 'INSTRUMENTALS (' + songs.length + ')' : 'ALL SONGS (' + songs.length + ')'} — I to switch` : '';
+  $('sound').textContent = hasInst ? `soundtrack: ${instOnly ? 'INSTRUMENTALS (' + songs.length + ')' : 'ALL SONGS (' + songs.length + ')'} — X / I to switch` : '';
   $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
   const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
   const cs = songs[sel], tops = { song: lbLoad('ctr_lb_song_' + (cs.path || cs.title))[0], trial: lbLoad('ctr_lb_trial_' + (cs.path || cs.title))[0] };
@@ -1144,13 +1153,26 @@ function frameBody() {
   adjustWall(inp);
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
-  if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd) && showBoardUntil) { showBoardUntil = 0; renderMenu(); if (!inp.left && !inp.right) { inp.up = inp.down = false; } }
+  if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); if (!inp.left && !inp.right) { inp.up = inp.down = false; } }
   if (state === 'menu' || state === 'over') {
     if (inp.inst && hasInst) { instOnly = !instOnly; localStorage.setItem('ctr_inst', instOnly ? 'inst' : 'all'); applyFilter(); renderMenu(); }
     if (inp.left || inp.right) { mode = mode === 'trial' ? 'song' : 'trial'; localStorage.setItem('ctr_mode', mode); renderMenu(); }
-    if (inp.up) { sel = (sel - 1 + songs.length) % songs.length; renderMenu(); }
-    if (inp.down) { sel = (sel + 1) % songs.length; renderMenu(); }
-    if (inp.rnd) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
+    // song picking on the pad: D-pad steps (hold = scroll, speeding up), L1 / R1 = previous / next album,
+    // Y = random song, X = instrumentals only / all songs
+    const dir = inp.upHeld ? -1 : inp.downHeld ? 1 : 0;
+    if (inp.up || inp.down) { sel = (sel + (inp.up ? -1 : 1) + songs.length) % songs.length; menuHold = 0; menuRep = 0.38; renderMenu(); }
+    else if (dir) {
+      menuHold += dt; menuRep -= dt;
+      if (menuRep <= 0) { const n = menuHold > 2.5 ? 6 : menuHold > 1.2 ? 2 : 1; sel = (sel + dir * n + songs.length) % songs.length; menuRep = menuHold > 1.2 ? 0.035 : 0.09; renderMenu(); }
+    } else menuHold = 0;
+    if ((inp.lb || inp.rb) && songs.length) {
+      const d = inp.rb ? 1 : -1, al = songs[sel].album; let i = sel;
+      for (let k = 0; k < songs.length && songs[i].album === al; k++) i = (i + d + songs.length) % songs.length;
+      if (d < 0) { const al2 = songs[i].album; while (songs[(i - 1 + songs.length) % songs.length].album === al2 && i !== sel) i = (i - 1 + songs.length) % songs.length; }
+      sel = i; renderMenu();
+    }
+    if (inp.rnd || inp.padY) { sel = Math.floor(Math.random() * songs.length); renderMenu(); }
+    if (inp.padX && hasInst) { instOnly = !instOnly; localStorage.setItem('ctr_inst', instOnly ? 'inst' : 'all'); applyFilter(); renderMenu(); }
     if (inp.ok) startSong(songs[sel]);
     if (inp.padName && state === 'menu' && !$('msg').textContent) $('msg').textContent = 'controller: ' + inp.padName + ' — C = set up buttons';
     // attract mode: keep flying the tunnel behind the menu
