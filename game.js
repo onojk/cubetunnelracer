@@ -777,22 +777,46 @@ let comboTimer = 0;
 const banner = document.createElement('div');
 banner.style.cssText = 'position:fixed;left:50%;top:27%;transform:translateX(-50%);font:bold 30px DejaVu Sans Mono,monospace;text-align:center;pointer-events:none;opacity:0;white-space:nowrap;text-shadow:0 0 14px #000,0 0 4px #000';
 document.body.appendChild(banner);
+// big neon titles: level intro at the start, result at the finish
+const neon = (col) => `0 0 6px #fff, 0 0 14px ${col}, 0 0 32px ${col}, 0 0 64px ${col}, 0 0 110px ${col}`;
+const NUM_WORD = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+const introEl = document.createElement('div');
+introEl.style.cssText = 'position:fixed;left:50%;top:22%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;white-space:nowrap;font-family:DejaVu Sans Mono,monospace;font-weight:bold;transition:opacity .5s;z-index:55';
+document.body.appendChild(introEl);
+let introT = 0;
+function showIntro(song) {
+  const col = mode === 'campaign' ? '#ff3df0' : mode === 'trial' ? '#ffd23d' : '#3dffd2';
+  const big = mode === 'campaign' ? `LEVEL ${campLevel + 1}` : mode === 'trial' ? 'TIME TRIAL' : 'SURVIVE THE SONG';
+  const sub = mode === 'campaign' ? `of ${campLevels.length} · ${SCN_THEMES[sceneryTheme].name} · finish TOP 3` : 'finish TOP 3 to clear it';
+  introEl.innerHTML = `<div style="font-size:min(15vw,190px);line-height:1;color:#fff;text-shadow:${neon(col)}">${big}</div>`
+    + `<div style="font-size:min(3.2vw,40px);margin-top:18px;color:#fff;text-shadow:${neon(col)}">${song.title}</div>`
+    + `<div style="font-size:min(1.8vw,22px);margin-top:10px;color:${col};text-shadow:0 0 10px #000">${sub}</div>`;
+  introEl.style.opacity = 1; introT = perfNow();
+  say(mode === 'campaign' ? `Level ${NUM_WORD[campLevel + 1] || campLevel + 1}. ${song.title}. Finish in the top three.` : `${song.title}. Finish in the top three.`);
+}
+function stepIntro() { if (introT && perfNow() - introT > 3.2) { introEl.style.opacity = 0; introT = 0; } }
 const ORD = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 const ORD_WORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth'];
 function say(text) {     // spoken announcer (the browser's built-in voice), quietly skipped where there is none
   if (!SFX_ON || !window.speechSynthesis) return;
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; u.pitch = 0.9; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
 }
-let finalMinOn = false, finalWasTop3 = null, finalWarnT = -9;
+let okLock = 0, finalMinOn = false, finalWasTop3 = null, finalWarnT = -9;
+function finishHTML(p, good) {
+  const col = good ? '#3dff6a' : '#ff3d3d';
+  return `<div style="font-size:min(4vw,48px);text-shadow:${neon(col)}">YOU FINISHED</div>`
+    + `<div style="font-size:min(17vw,210px);line-height:1;text-shadow:${neon(col)}">${ORD(p)}</div>`
+    + (mode === 'trial' ? '' : `<div style="font-size:min(3vw,36px);margin-top:8px;text-shadow:${neon(col)}">${good ? (mode === 'campaign' ? `LEVEL ${campLevel + 1} CLEARED!` : 'TOP 3 — CLEARED!') : 'NOT TOP 3 — TRY AGAIN'}</div>`);
+}
 function raceAlert(now) {
+  stepIntro();
   // seconds left: song time in survive / campaign, distance at the current speed in time trial
   const left = mode === 'trial' ? (FINISH < 1e8 ? (FINISH - st.s) / Math.max(st.v, 10) : 1e9) : songEnd - now;
   if (st.brokeAt != null) {                         // finished: hold the result up big
     const p = st.finishPos || st.pos, good = mode === 'trial' || p <= 3;
-    banner.innerHTML = `YOU FINISHED <span style="font-size:52px">${ORD(p)}</span>` + (mode === 'trial' ? '' : `<br><span style="font-size:20px">${p <= 3 ? 'TOP 3 — LEVEL CLEARED!' : 'not top 3 — level not cleared'}</span>`);
-    banner.style.color = good ? '#7dff9a' : '#ff6a5a'; banner.style.opacity = 1; return;
+    banner.innerHTML = finishHTML(p, good); banner.style.color = '#fff'; banner.style.opacity = 1; return;
   }
-  if (st.dead || state !== 'play' || left > 60 || left < 0) { banner.style.opacity = 0; finalMinOn = false; finalWasTop3 = null; return; }
+  if (st.dead || state !== 'play' || left > 60 || left < 0 || introT) { banner.style.opacity = 0; finalMinOn = false; finalWasTop3 = null; return; }
   const top3 = st.pos <= 3, secs = Math.ceil(left);
   if (!finalMinOn) { finalMinOn = true; fx('finalMinute'); say(top3 ? `Final minute. You are in ${ORD_WORD[st.pos]} place. Hold on.` : `Final minute. You are in ${ORD_WORD[st.pos]}. Get into the top three!`); }
   else if (finalWasTop3 !== null && top3 !== finalWasTop3 && now - finalWarnT > 2.5) {     // dropped out of / climbed into the top 3
@@ -1336,6 +1360,8 @@ function applySwitch(sw) {             // runs at a fixed tick (replays reproduc
   pendingSwitch = null;
 }
 async function startSong(song) {
+  introEl.style.opacity = 0; introT = 0;
+  banner.style.opacity = 0; banner.style.top = '27%';
   curSong = song; state = 'loading'; $('msg').textContent = 'loading ' + song.title + ' …';
   let res;
   if (TEST || !song.path) { res = syntheticSong(); testT0 = perfNow(); }
@@ -1376,6 +1402,7 @@ async function startSong(song) {
   if (mode === 'campaign') { $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass`; } else
   $('best').textContent = mode === 'trial' ? (b ? 'best ' + fmtT(+b) : 'no time yet') + ` · ${FINISH} m` : 'best ' + (b || 0);
   state = 'play';
+  if (!FILM) showIntro(song);
 }
 // ---- per-song top-10 tables (Time Trial: fastest times · Survive: highest scores), with 3-letter initials
 const lbKey = () => `ctr_lb_${mode}_` + (curSong ? curSong.path || curSong.title : '');
@@ -1428,7 +1455,13 @@ function finish(complete, why) {
   fx('silence');
   if (REC) saveReplay(complete, why);
   state = 'over';
-  banner.style.opacity = 0;
+  if (complete && st.brokeAt == null && mode !== 'trial' && !st.dead) {   // song ran out before you reached the end wall: your place right now counts
+    st.brokeAt = -1; st.finishPos = st.pos;
+    fx(st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${st.pos <= 3 ? '. Top three!' : '. Not top three.'}`);
+    const p = st.pos; banner.innerHTML = finishHTML(p, p <= 3); banner.style.color = '#fff';
+  }
+  okLock = perfNow() + 3.5;            // ignore A / START for 3 s so a held boost or fire can't skip the results
+  if (st.brokeAt != null) { banner.style.top = '20%'; banner.style.zIndex = 60; banner.style.opacity = 1; } else banner.style.opacity = 0;
   if (mode === 'campaign') { campaignResult(complete, why); return; }
   const place = st.finishPos || st.pos, passed = complete && st.brokeAt != null && (mode === 'trial' || place <= 3);   // top 3 to move on, in every mode
   if (passed) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
@@ -1453,7 +1486,6 @@ function finish(complete, why) {
   if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
 }
 function campaignResult(complete, why) {
-  banner.style.opacity = 0;
   if (srcNode) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden');
   const place = st.finishPos || st.pos, ord = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
@@ -1498,9 +1530,14 @@ function frameBody() {
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   const inp = readInput();
   adjustWall(inp);
+  if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
+    if (perfNow() < okLock) { $('menu').classList.add('hidden'); }
+    else { $('menu').classList.remove('hidden'); banner.style.opacity = 0; okLock = 0; }
+  }
+  if ((state === 'menu' || state === 'over') && perfNow() < okLock) inp.ok = false;
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
   // (no pop-up setup here any more: the menu must answer the D-pad and A the moment it appears)
-  if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
+  if (state === 'entry') { if (perfNow() >= okLock) stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); }
   if (state === 'menu' || state === 'over') {
     if (inp.left || inp.right) { mode = MODES[(MODES.indexOf(mode) + (inp.right ? 1 : MODES.length - 1)) % MODES.length]; localStorage.setItem('ctr_mode', mode); $('msg').textContent = ''; renderMenu(); }
