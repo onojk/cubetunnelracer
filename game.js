@@ -286,17 +286,18 @@ let plan = [], planIdx = 0;
 function makePlan(seed) {
   let r = seed >>> 0; const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
   const ev = []; let last = 2.5 - 9, prevGap = -Math.PI / 2;
+  const ezP = easeL();   // early levels: fewer barriers, wider gaps, gaps that don't jump as far, fewer spinning/multi-arc ones
   for (let k = 0; k < onsets.length; k++) {
     const t = onsets[k]; if (t < 3.2 || t > songDur - 2) continue;
-    const prog = t / songDur, I = intensityAt(t), diff = clamp(0.3 * prog + 0.7 * I);
-    const gapT = lerp(1.7, 0.62, diff);
+    const prog = t / songDur, I = intensityAt(t), diff = clamp(0.3 * prog + 0.7 * I) * (1 - 0.35 * ezP);
+    const gapT = lerp(1.7, 0.8, diff) * (1 + 0.55 * ezP);
     if (t - last < gapT || strengths[k] < 0.18) continue;
     const kind = diff > 0.75 && rnd() < 0.35 ? 'bars' : diff > 0.55 && rnd() < 0.3 ? 'twin' : rnd() < 0.25 ? 'half' : 'gap';
-    const reach = Math.min(2.4, (t - last) * 2.6);
+    const reach = Math.min(2.4 * (1 - 0.35 * ezP), (t - last) * 2.6);
     const g = wrap(prevGap + (rnd() * 2 - 1) * reach);
     const spin = diff > 0.6 && rnd() < 0.35 ? (rnd() < 0.5 ? -1 : 1) * lerp(0.35, 0.9, diff) : 0;
     let arcs;
-    const gh = lerp(0.95, 0.52, diff);
+    const gh = lerp(0.95, 0.6, diff) + 0.3 * ezP;    // half-width of the opening (radians)
     if (kind === 'gap') arcs = [[g + Math.PI, Math.PI - gh]];
     else if (kind === 'half') arcs = [[g + Math.PI, Math.PI / 2]];
     else if (kind === 'twin') arcs = [[g + Math.PI / 2, lerp(0.9, 1.15, diff)], [g - Math.PI / 2, lerp(0.9, 1.15, diff)]];
@@ -1268,7 +1269,7 @@ const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
 let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
 const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
 const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
-const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 4) : 1;   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
+const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 6) : 1;   // eases out over levels 1-7   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
