@@ -21,7 +21,7 @@ function simRand() { simSeed = (simSeed + 0x6D2B79F5) | 0; let t = simSeed; t = 
 
 // ------------------------------------------------------------------ renderer + scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(qs.has('hq') ? Math.min(devicePixelRatio, 1.5) : 1);
+renderer.setPixelRatio(qs.has('hq') ? Math.min(devicePixelRatio, 1.5) : (matchMedia('(pointer: coarse)').matches ? Math.min(devicePixelRatio, 1.75) : 1));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 document.body.prepend(renderer.domElement);
@@ -104,7 +104,7 @@ geo.setAttribute('aTint', tintAttr);
 geo.setAttribute('aWall', new THREE.InstancedBufferAttribute(aWall, 1));
 const mirrorAttr = new THREE.InstancedBufferAttribute(aMirror, 1); mirrorAttr.setUsage(THREE.DynamicDrawUsage);
 geo.setAttribute('aMirror', mirrorAttr);
-let MIRRORS = localStorage.getItem('ctr_mirrors') !== 'off' && !qs.has('nomirror');
+let MIRRORS = (localStorage.getItem('ctr_mirrors') || (matchMedia('(pointer: coarse)').matches ? 'off' : 'on')) !== 'off' && !qs.has('nomirror');
 // two reflection targets that take turns: draw into one while the mirrors read the other (no feedback loop)
 const envRTs = [0, 1].map(() => new THREE.WebGLCubeRenderTarget(160, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }));
 const envRT = envRTs[0];
@@ -441,19 +441,109 @@ let selPrev = false;
 function padSelect(gp) {   // SELECT / BACK / VIEW button (standard index 8), edge-triggered
   const down = !!(gp && gp.buttons[8] && gp.buttons[8].pressed), edge = down && !selPrev; selPrev = down; return edge;
 }
+// ------------------------------------------------------------------ TOUCH CONTROLS (phones / tablets)
+// A gamepad drawn on the screen. Racing: drag anywhere on the left half to steer (how far you slide = how hard
+// you turn), BOOST / FIRE / BRAKE on the right, ❚❚ = pause. Menus: a D-pad with A (go) and B (back), L / R and Y.
+// Buttons feed the same actions a real pad does, so every screen works with no special cases.
+const IS_TOUCH = qs.has('touch') || (matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0);
+const T = { held: {}, edge: {}, steer: 0 };
+let touchUI = null, touchMode = '';
+function unlockAudio() {              // phones only start sound inside a tap: open the audio the moment you touch
+  try {
+    if (!actx) actx = new AudioContext({ sampleRate: 48000 });
+    if (actx.state === 'suspended' && state !== 'paused') actx.resume();
+    const b = actx.createBuffer(1, 1, 22050), n = actx.createBufferSource(); n.buffer = b; n.connect(actx.destination); n.start();
+  } catch (e) {}
+  if (window.speechSynthesis && !unlockAudio.v) { unlockAudio.v = 1; try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch (e) {} }
+  if (!document.fullscreenElement && document.documentElement.requestFullscreen && !qs.has('app'))
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {});
+}
+function buildTouch() {
+  const st0 = document.createElement('style');
+  st0.textContent = `
+  .tc { position: fixed; z-index: 90; user-select: none; -webkit-user-select: none; touch-action: none; display: none; }
+  .tc.on { display: block; }
+  .tb { position: absolute; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: bold 15px DejaVu Sans Mono, monospace;
+        color: #fff; background: #ffffff14; border: 2px solid #ffffff55; box-shadow: 0 0 14px #0008, inset 0 0 12px #ffffff22; text-shadow: 0 0 6px #000; touch-action: none; }
+  .tb.dn { background: #ffffff44; transform: scale(.93); }
+  .tb.sq { border-radius: 12px; }
+  #tSteer { position: fixed; left: 0; top: 0; width: 48vw; height: 100vh; z-index: 89; touch-action: none; display: none; }
+  #tSteer.on { display: block; }
+  #tKnob { position: absolute; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 2px solid #3dffd288; background: #3dffd214; display: none; pointer-events: none; }
+  #tDot { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: #3dffd277; box-shadow: 0 0 16px #3dffd2; }
+  #tHint { position: absolute; left: 4vw; bottom: 3vh; font: 12px DejaVu Sans Mono, monospace; color: #fff; opacity: .45; pointer-events: none; }
+  @media (max-height: 560px) {
+    .tl, .tr { font-size: 11px; top: 8px; } .tl { left: 10px; } .tr { right: 10px; } .big { font-size: 22px; }
+    #energy, #turbo { width: 34vw; } #plasma { width: 24vw; } #speedo { font-size: 11px; bottom: 40px; }
+    #menu { zoom: .62; } #songs { max-height: 52vh; }
+  }`;
+  document.head.appendChild(st0);
+  const race = document.createElement('div'); race.className = 'tc'; race.style.cssText = 'inset:0;pointer-events:none';
+  const menu = document.createElement('div'); menu.className = 'tc'; menu.style.cssText = 'inset:0;pointer-events:none';
+  const steer = document.createElement('div'); steer.id = 'tSteer'; steer.innerHTML = '<div id="tKnob"><div id="tDot"></div></div><div id="tHint">◀ drag to steer ▶</div>';
+  document.body.append(steer, race, menu);
+  const btn = (par, label, css, act, cls = '') => {
+    const b = document.createElement('div'); b.className = 'tb ' + cls; b.innerHTML = label; b.style.cssText = css + ';pointer-events:auto';
+    const down = (ev) => { ev.preventDefault(); unlockAudio(); b.setPointerCapture && b.setPointerCapture(ev.pointerId); b.classList.add('dn');
+      for (const a of act.split(' ')) { T.held[a] = true; T.edge[a] = true; } if (navigator.vibrate) navigator.vibrate(8); };
+    const up = (ev) => { ev.preventDefault(); b.classList.remove('dn'); for (const a of act.split(' ')) T.held[a] = false; };
+    b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+    par.appendChild(b); return b;
+  };
+  const R = 'min(17vh,96px)', r = 'min(13vh,74px)', s = 'min(10vh,54px)';
+  // racing
+  btn(race, 'BOOST', `right:3vw;bottom:5vh;width:${R};height:${R};border-color:#3dffd2;color:#3dffd2;font-size:16px`, 'boost');
+  btn(race, 'FIRE', `right:calc(5vw + ${R});bottom:6vh;width:${r};height:${r};border-color:#ff6a5a;color:#ffb0a8`, 'fire');
+  btn(race, 'BRAKE', `right:calc(4vw + ${R} * .3);bottom:calc(9vh + ${R});width:${r};height:${r};border-color:#ffd23d;color:#ffd23d;font-size:13px`, 'brake');
+  btn(race, '◀◀', `right:calc(7vw + ${R} + ${r});bottom:calc(6vh + ${r});width:${s};height:${s};font-size:13px`, 'dashL');
+  btn(race, '▶▶', `right:calc(5vw + ${R} * .2);bottom:calc(14vh + ${R} + ${r});width:${s};height:${s};font-size:13px`, 'dashR');
+  btn(race, '💡', `right:calc(8vw + ${R} + ${r});bottom:calc(9vh + ${r} + ${s});width:${s};height:${s};font-size:20px`, 'lights');
+  btn(race, '❚❚', `left:50%;top:1.5vh;margin-left:-26px;width:52px;height:40px;font-size:15px`, 'start', 'sq');
+  // menus: D-pad + A / B (+ L / R / Y)
+  const D = 'min(13vh,64px)';
+  btn(menu, '▲', `left:calc(3vw + ${D});bottom:calc(4vh + ${D} * 2);width:${D};height:${D}`, 'up', 'sq');
+  btn(menu, '▼', `left:calc(3vw + ${D});bottom:4vh;width:${D};height:${D}`, 'down', 'sq');
+  btn(menu, '◀', `left:3vw;bottom:calc(4vh + ${D});width:${D};height:${D}`, 'left', 'sq');
+  btn(menu, '▶', `left:calc(3vw + ${D} * 2);bottom:calc(4vh + ${D});width:${D};height:${D}`, 'right', 'sq');
+  btn(menu, 'A', `right:3vw;bottom:calc(4vh + ${D} * .6);width:${R};height:${R};font-size:30px;border-color:#3dff6a;color:#3dff6a`, 'boost');
+  btn(menu, 'B', `right:calc(5vw + ${R});bottom:3vh;width:${r};height:${r};font-size:24px;border-color:#ff4a4a;color:#ff8a8a`, 'brake');
+  btn(menu, 'Y', `right:calc(5vw + ${R});bottom:calc(7vh + ${r});width:${s};height:${s};font-size:18px;border-color:#ffd23d;color:#ffd23d`, 'lights');
+  btn(menu, 'L', `left:2vw;top:2vh;width:72px;height:40px`, 'dashL', 'sq');
+  btn(menu, 'R', `right:2vw;top:2vh;width:72px;height:40px`, 'dashR', 'sq');
+  // steering: slide on the left half; the knob appears under your thumb
+  const knob = steer.querySelector('#tKnob'), dot = steer.querySelector('#tDot');
+  let sid = null, sx = 0;
+  steer.addEventListener('pointerdown', ev => { ev.preventDefault(); unlockAudio(); if (sid !== null) return; sid = ev.pointerId; sx = ev.clientX; steer.setPointerCapture(ev.pointerId);
+    knob.style.display = 'block'; knob.style.left = ev.clientX + 'px'; knob.style.top = ev.clientY + 'px'; dot.style.transform = ''; T.steer = 0; });
+  steer.addEventListener('pointermove', ev => { if (ev.pointerId !== sid) return; const dx = ev.clientX - sx, k = Math.max(36, innerWidth * 0.07);
+    T.steer = Math.max(-1, Math.min(1, dx / k)); dot.style.transform = `translateX(${T.steer * 40}px)`; });
+  const end = ev => { if (ev.pointerId !== sid) return; sid = null; T.steer = 0; knob.style.display = 'none'; };
+  steer.addEventListener('pointerup', end); steer.addEventListener('pointercancel', end);
+  touchUI = { race, menu, steer };
+}
+function updateTouch() {
+  if (!IS_TOUCH) return;
+  if (!touchUI) buildTouch();
+  const m = state === 'play' && !optsOpen && !trophyOpen ? 'race' : state === 'loading' || state === 'setup' ? 'none' : 'menu';
+  if (m === touchMode) return;
+  touchMode = m; T.held = {}; T.steer = 0;
+  touchUI.race.classList.toggle('on', m === 'race'); touchUI.steer.classList.toggle('on', m === 'race'); touchUI.menu.classList.toggle('on', m === 'menu');
+}
+if (IS_TOUCH) { addEventListener('pointerdown', unlockAudio, { passive: true }); addEventListener('contextmenu', e => e.preventDefault()); }
 function readInput() {
   const gp = getPad();
   const B = BIND ? Object.assign({}, BIND_STD, BIND) : BIND_STD;
   if (BIND) for (const k of ['prevSong', 'nextSong']) if (!BIND[k] || ACTIONS.some(a => a !== k && sameBind(B[a], BIND[k]))) B[k] = null;
   const h = {}, e = {};
   for (const a of ACTIONS) { h[a] = held(gp, B[a]); e[a] = h[a] && !prevAct[a]; prevAct[a] = h[a]; }
+  if (IS_TOUCH) { for (const a in T.held) if (T.held[a]) h[a] = true; for (const a in T.edge) if (T.edge[a]) e[a] = true; T.edge = {}; }
   const ax = gp ? (gp.axes[0] || 0) : 0;
   const ay = gp ? (gp.axes[1] || 0) : 0;
   const stickYOk = !BIND || !Object.values(BIND).some(bd => bd.a === 1);
   const sy = stickYOk ? (ay < -0.55 ? -1 : ay > 0.55 ? 1 : 0) : 0, syEdge = sy !== prevSY ? sy : 0; prevSY = sy;
   const stickOk = !BIND || !Object.values(BIND).some(bd => bd.a === 0);   // don't double-count if the D-pad is axis 0
   const steer = clamp((keys.has('ArrowRight') || keys.has('KeyD') || h.right ? 1 : 0) - (keys.has('ArrowLeft') || keys.has('KeyA') || h.left ? 1 : 0)
-    + (stickOk && Math.abs(ax) > 0.3 ? ax : 0), -1, 1);
+    + (stickOk && Math.abs(ax) > 0.3 ? ax : 0) + (IS_TOUCH ? T.steer : 0), -1, 1);
   const inp = {
     steer,
     boost: keys.has('Space') || keys.has('KeyW') || h.boost,
@@ -973,6 +1063,7 @@ function renderMain() {
     + `<div style="margin-top:18px;font-size:13px;opacity:.7">D-pad up / down: choose · left / right: change · A / START: go · B on the song menu: back here</div></div>`;
 }
 function renderOpts() {
+  optsEl.style.zoom = Math.min(1, innerHeight / 840).toFixed(3);
   if (screen === 'main') { renderMain(); return; }
   if (screen === 'pause') { renderPause(); return; }
   const bar = (v, max) => `<span style="display:inline-block;width:160px;height:10px;border:1px solid #ffffff55;margin-left:14px;vertical-align:middle"><span style="display:block;height:100%;width:${Math.round(100 * v / max)}%;background:#3dffd2;box-shadow:0 0 8px #3dffd2"></span></span>`;
@@ -1863,6 +1954,7 @@ function frameBody() {
   const tNow = perfNow(); let dt = Math.min(0.1, tNow - prevT); prevT = tNow;
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fpsShow = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
+  updateTouch();
   const inp = readInput();
   adjustWall(inp);
   if (trophyOpen) { if (perfNow() > trophyOpen && inp.ok) { trophyOpen = 0; trophyEl.style.display = 'none'; okLock = 0; banner.style.opacity = 0; $('menu').classList.remove('hidden'); } st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
