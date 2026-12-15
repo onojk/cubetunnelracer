@@ -518,7 +518,7 @@ function rivalGun(r, now, dt) {
   if (r.gunCd > 0 || st.dead || st.brokeAt != null || state !== 'play' || st.s < 260 + 500 * easeL()) return;   // no shooting off the start line
   const gap = r.s - st.s, da = Math.abs(wrap(r.a - st.a));
   if (gap < -55 || gap > 85 || Math.abs(gap) < 4 || da > 0.7) { r.gunCd = 0.25; return; }
-  const rate = (r.kind === 'contender' ? 0.7 : 0.22) * (1 + 0.2 * levelD()) * (1 - 0.55 * easeL());
+  const rate = (r.kind === 'contender' ? 0.7 : 0.22 * (1 - easeL())) * (1 + 0.2 * levelD()) * (1 - 0.6 * easeL());   // early on only the 3 front-runners shoot
   r.gunCd = (1.5 + simRand() * 1.6) / rate;
   if (st.eshots.length >= ESHOT_MAX) return;
   st.eshots.push({ s: r.s + (gap > 0 ? -1.6 : 1.6), a: wrap(st.a + (simRand() - 0.5) * 0.3), v: gap > 0 ? r.v - 75 : r.v + 95, t0: now, from: r.i });
@@ -530,8 +530,8 @@ function stepEnemyShots(now, dt) {
     if (now - sh.t0 > 3 || Math.abs(rel1) > 220) { sh.dead = true; continue; }
     if ((rel0 > 0) !== (rel1 > 0) || Math.abs(rel1) < 0.8) {        // crossed your position this tick
       if (Math.abs(wrap(sh.a - st.a)) < 0.14 && st.inv === 0 && !st.dead) {
-        sh.dead = true; st.energy -= 8 * (1 - 0.4 * easeL()); st.hitAt = now; st.shake = Math.max(st.shake, 0.4); st.hits++; st.zaps = (st.zaps || 0) + 1;
-        if (st.phaser > 1) st.phaser--;
+        sh.dead = true; st.energy -= 8 * (1 - 0.5 * easeL()); st.hitAt = now; st.shake = Math.max(st.shake, 0.4); st.hits++; st.zaps = (st.zaps || 0) + 1;
+        if (st.phaser > 1 && easeL() < 0.5) st.phaser--;   // early levels: a zap doesn't cost you your guns
         burst(tubePoint(frame(st.s), st.a, SHIP_R), 6, 6); fx('zapped');
       }
     }
@@ -718,7 +718,7 @@ function step(inp, now, dt) {
     if (Math.abs(r.s - st.s) > 1.7 || st.dead) continue;
     const da = wrap(st.a - r.a);
     if (Math.abs(da) < 0.36 && st.bumpT === 0) {
-      st.bumpT = 0.5; st.energy -= 9; st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now); fx('bump');
+      st.bumpT = 0.5; st.energy -= 9 * (1 - 0.45 * easeL()); st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now); fx('bump');
       st.a = wrap(st.a + Math.sign(da || 1) * 0.25); r.a = wrap(r.a - Math.sign(da || 1) * 0.25);
       const vv = (st.v + r.v) / 2; st.v = vv * 0.92; r.v = vv;
       if (st.phaser > 1) st.phaser--;               // you keep your guns until you take a hit: each hit costs one
@@ -744,7 +744,7 @@ function step(inp, now, dt) {
     const tl = now - o.born;
     const hit = obsBlocks(o, st.a, tl);
     if (hit && st.inv === 0 && !st.dead) {
-      st.energy -= 22; st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
+      st.energy -= 22 * (1 - 0.35 * easeL()); st.v *= 0.5;   // early levels: ~7 crashes to wreck instead of ~5 st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
       o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8); fx('crash');
       if (st.phaser > 1) st.phaser--;
     } else if (!hit) { addPts(50 * st.combo, 'DODGE'); }
@@ -756,6 +756,7 @@ function step(inp, now, dt) {
       st.energy = clamp(st.energy + 4, 0, 100); showCombo();
     } else p.alive = false;
   }
+  if (!st.dead && st.energy > 0 && easeL() > 0) st.energy = Math.min(100, st.energy + 1.2 * easeL() * dt);   // early levels: the ship slowly repairs itself
   if (qs.has('god')) st.energy = Math.max(st.energy, 12);
   if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); fx('explode'); }
 }
@@ -1232,14 +1233,15 @@ const $ = (id) => document.getElementById(id);
 let darkZones = [], openZones = [];
 let segT0 = 0, songEnd = 0, progFloor = 0, pendingSwitch = null, switching = false, recSwitches = [], filmBassT0 = 0, filmSw = [];
 let menuHold = 0, menuRep = 0;
-let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
+if (!localStorage.getItem('ctr_mode_v2')) { localStorage.setItem('ctr_mode', 'campaign'); localStorage.setItem('ctr_mode_v2', '1'); }
+let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'campaign'), FINISH = 1e9;
 // ---- campaign: 8 levels, each its own song and scenery; finish in the top 3 to pass a level, pass all 8 to win the game.
 // Every level is a little harder: faster rivals that shoot more often.
 const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
 let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
 const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
 const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
-const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 4) : 0;   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
+const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 4) : 1;   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
@@ -1297,7 +1299,7 @@ function holeAt(s, a, strict) {
   const cs = Math.floor(u), ca = Math.floor(v);
   if (strict && (u - cs < 0.15 || u - cs > 0.85 || v - ca < 0.2 || v - ca > 0.8)) return false;
   const x = Math.sin(cs * 91.7 + ca * 47.3 + o.z[0] * 13.1) * 43758.5453;
-  return x - Math.floor(x) < HOLE_P;
+  return x - Math.floor(x) < HOLE_P * (1 - 0.75 * easeL());   // early levels: only a quarter as many holes
 }      // HP_HW: how far up each side the half-pipe goes (radians from the floor's centre)
 function buildOpen(pl, dz, off) {
   const Z = [], pitTs = pl.filter(e => e.type === 'pit').map(e => e.t);
