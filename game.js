@@ -74,6 +74,12 @@ const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
 
 const aTile = new Float32Array(N_ALL), aGlow = new Float32Array(N_ALL), aTint = new Float32Array(N_ALL * 3), aWall = new Float32Array(N_ALL);
 for (let i = 0; i < N_WALL; i++) aWall[i] = 1;
+// neon streaks: 5 glowing rails of wall cubes spiralling down the tube (they follow the wall's twist), plus a softer halo
+// on the cubes either side, so the tunnel always has light to see by -- in quiet intros and dark sections too
+const NEON_K = [0, 6, 12, 18, 24], RAIL = new Uint8Array(31);
+NEON_K.forEach(k => { RAIL[k] = 2; RAIL[(k + 1) % 31] = RAIL[(k + 1) % 31] || 1; RAIL[(k + 30) % 31] = RAIL[(k + 30) % 31] || 1; });
+for (let i = 0; i < N_WALL; i++) if (RAIL[i % 31] === 2) aWall[i] = 0;
+const NEON_COL = [[0.2, 1.6, 2.4], [2.2, 0.3, 2.0], [0.3, 2.2, 0.9], [2.4, 1.1, 0.2], [1.1, 0.5, 2.6], [0.2, 2.2, 2.2], [2.4, 0.3, 0.6], [0.4, 1.0, 2.6]];
 const aMirror = new Float32Array(N_ALL);
 for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
 const setTint = (a, b, rgb) => { for (let i = a; i < b; i++) aTint.set(rgb, i * 3); };
@@ -134,7 +140,7 @@ const mat = new THREE.ShaderMaterial({
     void main() {
       vec3 tx = texture2D(map, vUv).rgb;
       vec3 v = cameraPosition - vW; float d = length(v); v /= d;
-      float lit = 0.11 + 0.42 * abs(dot(normalize(vN), v));
+      float lit = 0.16 + 0.42 * abs(dot(normalize(vN), v));
       float dk = mix(1.0, 0.05, uDark), gk = mix(1.0, mix(1.0, 0.1, uDark), vWallF);
       vec3 c = tx * lit * dk + (tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22) * gk;
       // headlamp: a white cone from the ship's nose
@@ -1001,6 +1007,12 @@ function draw(now, dt) {
       M[o + 12] = C[0] + Rx * rad; M[o + 13] = C[1] + Ry * rad; M[o + 14] = C[2] + Rz * rad; M[o + 15] = 1;
       const tw = Math.sin(twPh[i] + twF[i] * now) > 0.93 ? 0.5 : 0;
       aGlow[i] = Math.min(1, g0 + tw) * far;
+      const rl = RAIL[k];
+      if (rl && !peel && !bar) {          // neon streak (2) or its halo (1): pulse runs down the rails on the beat
+        const nc = NEON_COL[sceneryTheme % NEON_COL.length], pul = 0.75 + 0.25 * Math.sin(ahead * 0.35 - now * 6) + 0.5 * wave;
+        if (rl === 2) { aGlow[i] = (1.7 + 0.6 * pul) * Math.max(far, 0.35); aTint[i * 3] = nc[0]; aTint[i * 3 + 1] = nc[1]; aTint[i * 3 + 2] = nc[2]; }
+        else { aGlow[i] = Math.max(aGlow[i], 0.45 * pul * far); aTint[i * 3] = 0.6 + 0.25 * nc[0]; aTint[i * 3 + 1] = 0.6 + 0.25 * nc[1]; aTint[i * 3 + 2] = 0.6 + 0.25 * nc[2]; }
+      } else if (rl) { aTint[i * 3] = 1; aTint[i * 3 + 1] = 1; aTint[i * 3 + 2] = 1; }
       aMirror[i] = MIRRORS && Math.sin(s * 0.07 + 1.3 * Math.sin(s * 0.013)) * Math.cos(a * 2 + s * 0.031) > 0.55 ? 1 : 0;
     }
   }
