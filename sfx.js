@@ -205,4 +205,9 @@ export function missed() {                           // finished outside the top
   const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(330, t + 0.9); o.frequency.linearRampToValueAtTime(300, t + 1.7);
   env(g, t + 0.9, 0.02, 0.13, 0.8); chain(o, filt('lowpass', 1800), g, bus); o.start(t + 0.9); o.stop(t + 1.8);
 }
+export function holeWarn() {                       // hole in the cage dead ahead: urgent double beep
+  if (!ok('holeWarn', 0.7)) return; const t = now();
+  [0, 0.12].forEach(d => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = 1180;
+    env(g, t + d, 0.004, 0.11, 0.08); chain(o, filt('lowpass', 3000), g, bus); o.start(t + d); o.stop(t + d + 0.1); });
+}
 export function silence() { engine({ playing: false }); pit(false); }

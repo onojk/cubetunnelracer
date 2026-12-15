@@ -993,17 +993,23 @@ function draw(now, dt) {
     const op = st.open ? clamp((s - st.open.s0) / 7) * clamp((st.open.s1 - s) / 7) : 0;   // how open the roof is at this ring
     for (let k = 0; k < NA; k++) {
       const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s, ca = Math.cos(a), sa = Math.sin(a);
-      let peel = 0, bar = 0;
+      let peel = 0, bar = 0, hz = 0;
       if (op > 0 && Math.abs(wrap(a - st.open.floorA)) > HP_HW + 0.08) {
         const ringBar = (Math.round(s / SP) % 3) === 0, railBar = k % 3 === 0;
-        if ((ringBar || railBar) && !holeAt(s, a, false)) bar = ringBar ? 1 : 2; else peel = op;
+        if (ringBar || railBar) {
+          bar = ringBar ? 1 : 2;
+          // holes are easy to see: the bars inside one are snapped-off red-hot stubs, the bars around it flash hazard orange
+          if (holeAt(s, a, false)) hz = 2;
+          else if (ahead > -4 && ahead < 140 && (holeAt(s + SP * 3, a, false) || holeAt(s - SP * 3, a, false) || holeAt(s, a + 0.45, false) || holeAt(s, a - 0.45, false))) hz = 1;
+        } else peel = op;
       }
       const Rx = N1[0] * ca + N2[0] * sa, Ry = N1[1] * ca + N2[1] * sa, Rz = N1[2] * ca + N2[2] * sa;
       const Xx = T[1] * Rz - T[2] * Ry, Xy = T[2] * Rx - T[0] * Rz, Xz = T[0] * Ry - T[1] * Rx;
       const o = i * 16;
       if (peel >= 0.999) { hide(i); continue; }
-      const gr = grow * (1 - peel), rad = RAD + peel * peel * 26 * (0.6 + 0.4 * Math.sin(i * 12.9898));   // roof cubes fly off outward and shrink
-      const thin = bar ? 1 - 0.78 * op : 1;           // cage bars: the cube slims down into a rod along the bar's direction
+      let gr = grow * (1 - peel); const rad = RAD + peel * peel * 26 * (0.6 + 0.4 * Math.sin(i * 12.9898));   // roof cubes fly off outward and shrink
+      const thin = bar ? 1 - (hz === 1 ? 0.45 : 0.78) * op : 1;   // hazard bars stay chunky so they read from far off           // cage bars: the cube slims down into a rod along the bar's direction
+      if (hz === 2) gr *= 0.35;                       // snapped-off stub
       const gx = gr * (bar === 2 ? thin : 1), gt = gr * (bar === 1 ? thin : 1), gn = gr * (bar ? thin : 1);
       M[o] = Xx * gx; M[o + 1] = Xy * gx; M[o + 2] = Xz * gx; M[o + 3] = 0;
       M[o + 4] = T[0] * gt; M[o + 5] = T[1] * gt; M[o + 6] = T[2] * gt; M[o + 7] = 0;
@@ -1017,6 +1023,11 @@ function draw(now, dt) {
         if (rl === 2) { aGlow[i] = (1.7 + 0.6 * pul) * Math.max(far, 0.35); aTint[i * 3] = nc[0]; aTint[i * 3 + 1] = nc[1]; aTint[i * 3 + 2] = nc[2]; }
         else { aGlow[i] = Math.max(aGlow[i], 0.45 * pul * far); aTint[i * 3] = 0.6 + 0.25 * nc[0]; aTint[i * 3 + 1] = 0.6 + 0.25 * nc[1]; aTint[i * 3 + 2] = 0.6 + 0.25 * nc[2]; }
       } else if (rl) { aTint[i * 3] = 1; aTint[i * 3 + 1] = 1; aTint[i * 3 + 2] = 1; }
+      if (hz) {                            // hazard: flashing orange edge bars, glowing red stubs
+        const fl = Math.floor(now * 6 + s * 0.2) % 2;
+        aGlow[i] = hz === 2 ? 2.2 : (fl ? 2.4 : 1.0);
+        aTint[i * 3] = hz === 2 ? 3.0 : 3.0; aTint[i * 3 + 1] = hz === 2 ? 0.25 : (fl ? 1.1 : 0.5); aTint[i * 3 + 2] = 0.08;
+      } else if (!rl) { aTint[i * 3] = 1; aTint[i * 3 + 1] = 1; aTint[i * 3 + 2] = 1; }
       aMirror[i] = MIRRORS && Math.sin(s * 0.07 + 1.3 * Math.sin(s * 0.013)) * Math.cos(a * 2 + s * 0.031) > 0.55 ? 1 : 0;
     }
   }
@@ -1659,6 +1670,12 @@ function frameBody() {
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
   if (st.open && st.s > st.open.s0 - 120 && st.s < st.open.s0 + 40) $('speedo').textContent = 'OPEN SKY — ' + SCN_THEMES[sceneryTheme].name + '  ·  mind the holes in the cage';
   if (st.lightsMsgT != null && now - st.lightsMsgT < 1.2 && now >= st.lightsMsgT) $('speedo').textContent = st.lights ? 'HEADLIGHTS ON' : 'HEADLIGHTS OFF';   // so you can see Y registered
+  if (st.open && !st.dead && state === 'play') {     // a hole in the cage on your line within the next ~2 s: shout about it
+    let warn = 0;
+    for (let d = 8; d <= 90 && !warn; d += 4) for (const da of [0, -0.25, 0.25]) if (holeAt(st.s + d, st.a + da, false)) { warn = da === 0 ? 2 : 1; break; }
+    if (warn) { $('speedo').textContent = Math.floor(tNow * 6) % 2 ? '⚠  HOLE IN THE CAGE AHEAD — STEER AROUND IT  ⚠' : '⚠  HOLE AHEAD  ⚠'; $('speedo').style.color = '#ff6a2a'; if (warn === 2) fx('holeWarn'); }
+    else $('speedo').style.color = '';
+  } else $('speedo').style.color = '';
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('plasma').firstElementChild.style.width = st.plasma + '%';
