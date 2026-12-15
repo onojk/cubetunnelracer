@@ -877,9 +877,9 @@ optsEl.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;j
 document.body.appendChild(optsEl);
 let optsOpen = false, optSel = 0, screen = 'main', mainSel = 0;
 const MAIN_ITEMS = [
-  { name: 'CAMPAIGN', sub: 'finish top 3 to pass each level', go: () => pickMode('campaign') },
-  { name: 'SURVIVE THE SONG', sub: 'pick any song, last to the end', go: () => pickMode('song') },
-  { name: 'TIME TRIAL', sub: 'race the clock to the finish line', go: () => pickMode('trial') },
+  { name: 'CAMPAIGN', sub: 'WIN: clear all 8 levels in the top 3 · cup points earn a bronze / silver / gold trophy', go: () => pickMode('campaign') },
+  { name: 'SURVIVE THE SONG', sub: 'WIN: break through the end wall in the top 3 · 1st gold, 2nd silver, 3rd bronze', go: () => pickMode('song') },
+  { name: 'TIME TRIAL', sub: 'WIN: reach the finish under par time · faster = silver / gold medal', go: () => pickMode('trial') },
   { name: 'DIFFICULTY', get: () => DIFFS[diff], step: d => { diff = (diff + (d < 0 ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff); campLevel = Math.min(campDone(), campLevels.length - 1); } },
   { name: 'OPTIONS', sub: 'brightness, volume, voice, shake…', go: () => { screen = 'opts'; optSel = 0; renderOpts(); } },
 ];
@@ -892,6 +892,8 @@ function renderMain() {
     + MAIN_ITEMS.map((it, i) => { const on = i === mainSel, col = it.name === 'DIFFICULTY' ? DIFF_COL[diff] : '#3dffd2';
       return `<div style="padding:9px 16px;margin:4px 0;border-radius:6px;font-size:24px;${on ? `background:${col}26;color:${col};text-shadow:0 0 10px ${col}` : ''}">${on ? '▶ ' : ''}${it.name}${it.get ? ` &nbsp;◀ <b style="color:${col}">${it.get()}</b> ▶` : ''}
         ${on && it.sub ? `<div style="font-size:13px;opacity:.75;margin-top:2px">${it.sub}</div>` : ''}</div>`; }).join('')
+    + `<div style="margin-top:14px;display:flex;justify-content:center;gap:22px;font-size:13px">${DIFFS.map((d, k) => { const t = localStorage.getItem(trophyKey(k)); return `<div style="opacity:${t ? 1 : .35}">${t ? trophySVG(t, 46) : '<div style="height:46px;font-size:30px;line-height:46px">·</div>'}<div style="color:${DIFF_COL[k]}">${d}</div><div>${t || 'no trophy'}</div></div>`; }).join('')}</div>`
+    + `<div style="margin-top:10px;font-size:14px;opacity:.85">${[['song', 'Survive medals'], ['trial', 'Time Trial medals']].map(([m, n]) => { const c = medalCount(m); return `${n}: 🥇${c.GOLD} 🥈${c.SILVER} 🥉${c.BRONZE}`; }).join(' &nbsp;·&nbsp; ')}</div>`
     + `<div style="margin-top:18px;font-size:13px;opacity:.7">D-pad up / down: choose · left / right: change · A / START: go · B on the song menu: back here</div></div>`;
 }
 function renderOpts() {
@@ -1390,6 +1392,50 @@ const DIFFS = ['EASY', 'MEDIUM', 'HARD', 'IMPOSSIBLE'], DIFF_COL = ['#7dff9a', '
 let diff = clamp(+(localStorage.getItem('ctr_diff') ?? 1), 0, 3);
 const campKey = () => diff === 1 ? 'ctr_camp' : 'ctr_camp_' + DIFFS[diff].toLowerCase();
 const campDone = () => +(localStorage.getItem(campKey()) || 0);   // how many levels you've cleared (in this class)
+// ---- cup points (Mario Kart style): every level you clear scores by place; clear all 8 and you get a trophy for the class
+const CUP_PTS = [0, 15, 12, 10], TROPHY_COL = { GOLD: ['#ffd54a', '#b8860b'], SILVER: ['#e8eef5', '#8a96a8'], BRONZE: ['#e6955a', '#8b4a1c'] };
+const cupKey = () => 'ctr_cup_' + DIFFS[diff].toLowerCase(), trophyKey = (d = diff) => 'ctr_trophy_' + DIFFS[d].toLowerCase();
+const cupLoad = () => { try { const a = JSON.parse(localStorage.getItem(cupKey()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const cupPoints = (a) => a.reduce((t, p) => t + (CUP_PTS[p] || 0), 0);
+const trophyFor = (pts) => { const m = CUP_PTS[1] * campLevels.length; return pts >= 0.875 * m ? 'GOLD' : pts >= 0.75 * m ? 'SILVER' : 'BRONZE'; };
+const trophyRank = { GOLD: 3, SILVER: 2, BRONZE: 1 };
+function trophySVG(kind, size) {
+  const [c1, c2] = TROPHY_COL[kind];
+  return `<svg width="${size}" height="${size}" viewBox="0 0 100 100" style="filter:drop-shadow(0 0 18px ${c1})"><defs><linearGradient id="tg${kind}" x1="0" x2="1"><stop offset="0" stop-color="${c2}"/><stop offset=".45" stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient></defs>
+    <path d="M22 14h56v10c0 22-12 36-28 38c-16-2-28-16-28-38z" fill="url(#tg${kind})"/><path d="M22 20h-10c0 14 8 22 16 24M78 20h10c0 14-8 22-16 24" fill="none" stroke="url(#tg${kind})" stroke-width="5"/>
+    <rect x="44" y="60" width="12" height="16" fill="url(#tg${kind})"/><rect x="30" y="76" width="40" height="8" rx="2" fill="url(#tg${kind})"/><rect x="24" y="84" width="52" height="9" rx="2" fill="url(#tg${kind})"/>
+    <text x="50" y="44" font-size="20" font-weight="bold" text-anchor="middle" fill="${c2}" font-family="monospace">★</text></svg>`;
+}
+const trophyEl = document.createElement('div');
+trophyEl.style.cssText = 'position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(#1a1030,#05030c);z-index:80;font-family:DejaVu Sans Mono,monospace;color:#fff;text-align:center';
+document.body.appendChild(trophyEl);
+let trophyOpen = 0;
+// Survive the Song: you WIN a song by breaking through the end wall in the top 3 -- 1st gold, 2nd silver, 3rd bronze.
+// Time Trial: you WIN by reaching the finish under par (the distance at the tunnel's cruising pace):
+//   gold within 80% of par, silver 90%, bronze 100%. Best medal per song is kept and shown in the song list.
+const MEDAL_ICON = { GOLD: '🥇', SILVER: '🥈', BRONZE: '🥉' };
+const medalKey = (m = mode) => 'ctr_medal_' + m;
+const medalsLoad = (m = mode) => { try { return JSON.parse(localStorage.getItem(medalKey(m)) || '{}') || {}; } catch (e) { return {}; } };
+function awardMedal(song, medal) {
+  const M = medalsLoad(), k = song.path || song.title, old = M[k];
+  if (!old || trophyRank[medal] > trophyRank[old]) { M[k] = medal; localStorage.setItem(medalKey(), JSON.stringify(M)); return !old || true; }
+  return false;
+}
+const medalCount = (m) => { const c = { GOLD: 0, SILVER: 0, BRONZE: 0 }; for (const v of Object.values(medalsLoad(m))) c[v]++; return c; };
+const trialPar = () => FINISH / 26;   // par = a steady run at cruising speed; silver/gold need turbo
+function showTrophy(cup, pts, kind) {
+  const col = TROPHY_COL[kind][0], ord = (p) => p ? `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}` : '–';
+  trophyEl.innerHTML = `<div style="font-size:30px;letter-spacing:6px;opacity:.9">${DIFFS[diff]} CUP COMPLETE</div>
+    <div style="margin:18px 0">${trophySVG(kind, 260)}</div>
+    <div style="font-size:min(9vw,96px);font-weight:bold;color:#fff;text-shadow:${neon(col)}">${kind} TROPHY</div>
+    <div style="font-size:26px;margin-top:10px;color:${col}">${pts} / ${CUP_PTS[1] * campLevels.length} cup points</div>
+    <div style="font-size:16px;margin-top:14px;opacity:.85">${cup.map((p, i) => `L${i + 1}: ${ord(p)}`).join(' &nbsp;·&nbsp; ')}</div>
+    <div style="font-size:14px;margin-top:8px;opacity:.6">1st = 15 pts · 2nd = 12 · 3rd = 10 &nbsp;|&nbsp; gold ${Math.ceil(0.875 * CUP_PTS[1] * campLevels.length)}+ · silver ${Math.ceil(0.75 * CUP_PTS[1] * campLevels.length)}+ · bronze — replay any level to raise your points</div>
+    <div style="font-size:18px;margin-top:26px;opacity:.85">A / START = continue</div>`;
+  trophyEl.style.display = 'flex'; trophyOpen = perfNow() + 2;
+  fx('podium'); setTimeout(() => fx('upgrade', 4, true), 900);
+  say(`Congratulations! You beat the game on ${DIFFS[diff].toLowerCase()}, and won the ${kind.toLowerCase()} trophy, with ${pts} cup points!`);
+}
 const levelD = () => mode === 'campaign' ? campLevel + [0, 0, 1, 3][diff] : 0;          // difficulty step
 const easeL = () => { if (mode !== 'campaign') return 1; const b = Math.max(0.35, 1 - campLevel / 8); return [Math.min(1.15, Math.max(0.8, b + 0.3)), b, b * 0.45, 0][diff]; };   // eases out over the levels, never below 0.35 so every level stays winnable   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
@@ -1419,16 +1465,17 @@ function renderMenu() {
   if (mode === 'campaign') {             // the level list: cleared, next up, locked
     const done = campDone();
     $('songs').innerHTML = `<div class="song" style="text-align:center;font-weight:bold;color:${DIFF_COL[diff]};text-shadow:0 0 10px ${DIFF_COL[diff]}">◀ L1 &nbsp; DIFFICULTY: ${DIFFS[diff]} &nbsp; R1 ▶ <span class="al" style="color:#ccc">· ${['5 spare ships, gentle rivals', '3 spare ships', '1 spare ship, tougher rivals', 'no spare ships, no mercy'][diff]}</span></div>` + campLevels.map((s, i) => {
-      const lock = i > done, tag = i < done ? '✓' : i === done ? '▶' : '🔒';
+      const lock = i > done, cp = cupLoad()[i], tag = i < done ? (cp ? `✓ ${cp}${['st', 'nd', 'rd'][cp - 1]}` : '✓') : i === done ? '▶' : '🔒';
       return `<div class="song ${i === campLevel ? 'sel' : ''}" style="${lock ? 'opacity:.45' : ''}">${tag} &nbsp;LEVEL ${i + 1} — ${lock ? '???' : s.title} <span class="al">${lock ? '' : '· ' + SCN_THEMES[i % SCN_THEMES.length].name.toLowerCase() + ' scenery'}</span></div>`;
-    }).join('') + `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">${done >= campLevels.length ? '★ GAME COMPLETE — every level cleared ★' : `cleared ${done} of ${campLevels.length} · finish in the top 3 to pass`}</div>`;
+    }).join('') + `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">${done >= campLevels.length ? '★ GAME COMPLETE — every level cleared ★' : `cleared ${done} of ${campLevels.length} · finish in the top 3 to pass`} · cup points ${cupPoints(cupLoad())}${localStorage.getItem(trophyKey()) ? ` · 🏆 ${localStorage.getItem(trophyKey())} TROPHY` : ''}</div>`;
     return;
   }
   const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
   const cs = songs[sel], tops = { song: lbLoad('ctr_lb_song_' + (cs.path || cs.title))[0], trial: lbLoad('ctr_lb_trial_' + (cs.path || cs.title))[0] };
   $('help').dataset.top = '';
+  const MED = medalsLoad();
   box.innerHTML = songs.slice(start, start + rows).map((s, j) =>
-    `<div class="song ${start + j === sel ? 'sel' : ''}">${s.title} <span class="al">— ${s.album}</span></div>`).join('') +
+    `<div class="song ${start + j === sel ? 'sel' : ''}">${MEDAL_ICON[MED[s.path || s.title]] || ''} ${s.title} <span class="al">— ${s.album}</span></div>`).join('') +
     `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">best on this song: ${tops.trial ? 'time ' + fmtT(tops.trial.v) + ' ' + tops.trial.n : 'no time yet'} · ${tops.song ? 'score ' + tops.song.v.toLocaleString() + ' ' + tops.song.n : 'no score yet'}</div>`;
 }
 renderMenu(); applyOpts();
@@ -1631,14 +1678,23 @@ function finish(complete, why) {
     if (complete) {
       const t = st.finishT, prev = +(localStorage.getItem(bestKey()) || 0), rec = !prev || t < prev;
       if (rec) localStorage.setItem(bestKey(), t);
-      $('msg').innerHTML = `FINISH ${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · ${st.hits} hits` + tail;
+      const par = trialPar(), medal = t <= par * 0.78 ? 'GOLD' : t <= par * 0.88 ? 'SILVER' : t <= par ? 'BRONZE' : null;
+      if (medal) awardMedal(curSong, medal);
+      say(medal ? `You win! ${medal.toLowerCase()} medal!` : `Too slow. Beat ${Math.round(par)} seconds to win.`);
+      const win = medal ? `<span style="font-size:26px;color:${TROPHY_COL[medal][0]};text-shadow:${neon(TROPHY_COL[medal][0])}">${MEDAL_ICON[medal]} YOU WIN — ${medal} MEDAL</span><br>`
+                        : `<span style="font-size:24px;color:#ff6a5a">TOO SLOW — beat par ${fmtT(par)} to win (gold ${fmtT(par * 0.78)})</span><br>`;
+      $('msg').innerHTML = win + `FINISH ${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · par ${fmtT(par)} · ${st.hits} hits` + tail;
       if (lbQualifies(t)) startEntry(t); else showBoard();
     } else $('msg').innerHTML = `${why || 'OUT OF ENERGY'} — did not finish (${Math.round(st.s)} / ${FINISH} m)` + tail;
     return;
   }
   const sc = Math.round(st.score), best = Math.max(sc, +(localStorage.getItem(bestKey()) || 0));
   localStorage.setItem(bestKey(), best);
-  $('msg').innerHTML = `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits` + tail;
+  const medal = complete && st.brokeAt != null && place <= 3 ? ['GOLD', 'SILVER', 'BRONZE'][place - 1] : null;
+  if (medal) awardMedal(curSong, medal);
+  const win = medal ? `<span style="font-size:26px;color:${TROPHY_COL[medal][0]};text-shadow:${neon(TROPHY_COL[medal][0])}">${MEDAL_ICON[medal]} YOU WIN — ${medal} MEDAL</span><br>`
+                    : `<span style="font-size:24px;color:#ff6a5a">${complete ? 'NO MEDAL — finish in the top 3 to win' : 'WRECKED — survive to the end in the top 3 to win'}</span><br>`;
+  $('msg').innerHTML = win + `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits` + tail;
   if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
 }
 function campaignResult(complete, why) {
@@ -1648,6 +1704,15 @@ function campaignResult(complete, why) {
   let msg;
   if (complete && st.brokeAt != null && place <= 3) {
     const was = campDone(); if (campLevel + 1 > was) localStorage.setItem(campKey(), campLevel + 1);
+    const cup = cupLoad(), hadAll = campLevels.every((_, i) => cup[i]), before = cupPoints(cup);
+    cup[campLevel] = cup[campLevel] ? Math.min(cup[campLevel], place) : place; localStorage.setItem(cupKey(), JSON.stringify(cup));
+    const cupDone = campLevels.every((_, i) => cup[i]);
+    // ceremony when the cup is first completed, after the last level, or whenever a replay raises a finished cup's points
+    if (cupDone && (!hadAll || campLevel + 1 >= campLevels.length || cupPoints(cup) > before)) {      // every level cleared: trophy ceremony
+      const pts = cupPoints(cup), kind = trophyFor(pts), old = localStorage.getItem(trophyKey());
+      if (!old || trophyRank[kind] > trophyRank[old]) localStorage.setItem(trophyKey(), kind);
+      showTrophy(cup, pts, kind);
+    }
     if (campLevel + 1 >= campLevels.length) msg = `★ YOU BEAT THE GAME ★ — level ${campLevel + 1} cleared in ${ord(place)} · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">every level cleared · START = play it again</span>`;
     else { msg = `LEVEL ${campLevel + 1} CLEARED — ${ord(place)} place · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">START = level ${campLevel + 2}: ${campLevels[campLevel + 1].title}</span>`; campLevel++; }
     fx('upgrade', 4, true);
@@ -1686,6 +1751,7 @@ function frameBody() {
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   const inp = readInput();
   adjustWall(inp);
+  if (trophyOpen) { if (perfNow() > trophyOpen && inp.ok) { trophyOpen = 0; trophyEl.style.display = 'none'; okLock = 0; banner.style.opacity = 0; $('menu').classList.remove('hidden'); } st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if (optsOpen) { stepOpts(inp); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.opts || inp.back) && !okLock && state !== 'entry') { $('menu').classList.add('hidden'); openMain(); return; }
   if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
