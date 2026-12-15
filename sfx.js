@@ -165,4 +165,17 @@ export function openShell() {                     // the roof peels away: a risi
   chain(noise(3.1, t), f, g, bus);
   [392, 523, 659].forEach((fr, k) => { const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = fr; const og = ctx.createGain(); env(og, t + 0.8 + k * 0.18, 0.2, 0.05, 1.6); chain(o, og, bus); o.start(t + 0.8 + k * 0.18); o.stop(t + 2.6 + k * 0.18); });
 }
+export function enemyLaser(gap = 30) {               // a rival fires: lower, buzzier pew, quieter the further away
+  if (!ok('elaser', 0.08)) return;
+  const t = now(), vol = Math.max(0.03, 0.13 * (1 - Math.abs(gap) / 100)), base = 620 * (0.95 + Math.random() * 0.1);
+  const g = ctx.createGain(); env(g, t, 0.004, vol, 0.2); chain(g, filt('lowpass', 2600, 1.4), bus);
+  const o = ctx.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(base, t); o.frequency.exponentialRampToValueAtTime(base * 0.25, t + 0.18); o.connect(g); o.start(t); o.stop(t + 0.22);
+}
+export function zapped() {                           // a rival's bolt hits you: electric crackle + thump
+  if (!ok('zapped', 0.12)) return;
+  const t = now(), ng = ctx.createGain(); env(ng, t, 0.002, 0.3, 0.25);
+  chain(noise(0.3, t), filt('bandpass', 2600, 3), ng, bus);
+  const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.2);
+  const g = ctx.createGain(); env(g, t, 0.002, 0.18, 0.24); chain(o, g, bus); o.start(t); o.stop(t + 0.26);
+}
 export function silence() { engine({ playing: false }); pit(false); }

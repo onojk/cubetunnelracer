@@ -38,3 +38,8 @@
 - Dark sections + headlights (Y); mirror-block wall patches that reflect the ship's underside.
 - End-of-tunnel wall you smash through into the next level (next song).
 - Controller setup screen for non-standard pads; instrumentals soundtrack filter.
+
+## Campaign (Dec 14)
+- [x] CAMPAIGN mode (D-pad left/right on the menu): 8 levels, each its own song and scenery; finish in the top 3 to pass, clear all 8 to beat the game. Progress saved.
+- [x] Rivals shoot back — green bolts; a hit costs energy and one gun level. Contenders fire more than stragglers; later levels fire more and race faster.
+- [x] Three new open-sky sceneries: CRYSTAL SPIRES, HOOPS, ART OCEAN (8 total, one per level); every song gets at least one open-sky stretch.

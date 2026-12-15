@@ -63,8 +63,8 @@ const SHIP_N = SHIP_CELLS.length, PIT_MAX = 150, BEAM_MAX = 60, FIN_MAX = END_CE
 // rival ships: a smaller delta of art cubes; the last two cells are brake lights, the first is the headlamp nose
 const RC = 0.42, RIVAL_CELLS = [[0, 2 * RC, 0], [0, RC, 0], [0, 0, 0], [0, -RC, 0], [RC, 0, 0], [-RC, 0, 0], [RC, -RC, 0], [-RC, -RC, 0],
   [2 * RC, -RC, 0], [-2 * RC, -RC, 0], [0, -RC, RC], [RC, -1.7 * RC, 0], [-RC, -1.7 * RC, 0]];
-const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, BCN_SHOWN = 4, BCN_CELLS = 20, BEACON_MAX = BCN_SHOWN * BCN_CELLS;
-const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_BCN = I_SHOT + SHOT_MAX * 2, I_SCN = I_BCN + BEACON_MAX, SCN_N = 900, N_ALL = I_SCN + SCN_N;
+const RIV_N = 12, RCN = RIVAL_CELLS.length, SHOT_MAX = 48, ESHOT_MAX = 32, BCN_SHOWN = 4, BCN_CELLS = 20, BEACON_MAX = BCN_SHOWN * BCN_CELLS;
+const I_TRAIL = I_SHIP + SHIP_N, I_DEB = I_TRAIL + TRAIL_MAX, I_PIT = I_DEB + DEBRIS_MAX, I_BEAM = I_PIT + PIT_MAX, I_FIN = I_BEAM + BEAM_MAX, I_RIV = I_FIN + FIN_MAX, I_SHOT = I_RIV + RIV_N * RCN, I_ESHOT = I_SHOT + SHOT_MAX * 2, I_BCN = I_ESHOT + ESHOT_MAX * 2, I_SCN = I_BCN + BEACON_MAX, SCN_N = 900, N_ALL = I_SCN + SCN_N;
 // ship cubes come off outermost first (wing tips, fins), the spine goes last
 const NOSE_CELLS = [...SHIP_CELLS.keys()].filter(j => SHIP_CELLS[j][1] >= 2.9 * 0.44 && SHIP_CELLS[j][0] === 0);
 const DETACH_ORDER = [...SHIP_CELLS.keys()].sort((i, j) => {
@@ -84,6 +84,7 @@ setTint(I_TRAIL, I_DEB, [1.0, 0.7, 0.35]);
 setTint(I_PIT, I_BEAM, [0.35, 1.0, 0.55]);      // pit runway: green
 setTint(I_BEAM, I_FIN, [0.5, 1.0, 1.0]);      // repair beams: cyan
 setTint(I_FIN, I_RIV, [1.2, 1.2, 1.2]);        // finish line
+for (let j = 0; j < ESHOT_MAX; j++) { setTint(I_ESHOT + 2 * j, I_ESHOT + 2 * j + 1, [0.25, 3.0, 0.35]); setTint(I_ESHOT + 2 * j + 1, I_ESHOT + 2 * j + 2, [1.6, 2.4, 1.5]); }   // enemy bolts: green
 for (let j = 0; j < SHOT_MAX; j++) { setTint(I_SHOT + 2 * j, I_SHOT + 2 * j + 1, [3.2, 0.12, 0.08]); setTint(I_SHOT + 2 * j + 1, I_SHOT + 2 * j + 2, [2.3, 1.9, 1.7]); }   // blaster bolts: red sheath, white-hot core
 setTint(I_BCN, N_ALL, [0.5, 0.8, 1.6]);         // beacons
 const tileAttr = new THREE.InstancedBufferAttribute(aTile, 1); tileAttr.setUsage(THREE.DynamicDrawUsage);
@@ -330,7 +331,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -507,6 +508,34 @@ function resetRivals() {
   }
   tileAttr.needsUpdate = true;
 }
+// ---- rivals shoot back: green bolts. A rival ahead of you fires backwards (you fly into the bolt), one behind fires
+// forwards (it catches you). Contenders fire often, stragglers now and then; more often on later campaign levels.
+// Aim is a little off on purpose, and you can see every bolt coming. A hit costs energy and one gun level.
+function rivalGun(r, now, dt) {
+  r.gunCd = (r.gunCd == null ? 1 + simRand() * 2 : r.gunCd) - dt;
+  if (r.gunCd > 0 || st.dead || st.brokeAt != null || state !== 'play' || st.s < 260) return;   // no shooting off the start line
+  const gap = r.s - st.s, da = Math.abs(wrap(r.a - st.a));
+  if (gap < -55 || gap > 85 || Math.abs(gap) < 4 || da > 0.7) { r.gunCd = 0.25; return; }
+  const rate = (r.kind === 'contender' ? 0.7 : 0.22) * (1 + 0.2 * levelD());
+  r.gunCd = (1.5 + simRand() * 1.6) / rate;
+  if (st.eshots.length >= ESHOT_MAX) return;
+  st.eshots.push({ s: r.s + (gap > 0 ? -1.6 : 1.6), a: wrap(st.a + (simRand() - 0.5) * 0.3), v: gap > 0 ? r.v - 75 : r.v + 95, t0: now, from: r.i });
+  if (Math.abs(gap) < 90) fx('enemyLaser', gap);
+}
+function stepEnemyShots(now, dt) {
+  for (const sh of st.eshots) {
+    const rel0 = sh.s - st.s; sh.s += sh.v * dt; const rel1 = sh.s - st.s;
+    if (now - sh.t0 > 3 || Math.abs(rel1) > 220) { sh.dead = true; continue; }
+    if ((rel0 > 0) !== (rel1 > 0) || Math.abs(rel1) < 0.8) {        // crossed your position this tick
+      if (Math.abs(wrap(sh.a - st.a)) < 0.14 && st.inv === 0 && !st.dead) {
+        sh.dead = true; st.energy -= 8; st.hitAt = now; st.shake = Math.max(st.shake, 0.4); st.hits++; st.zaps = (st.zaps || 0) + 1;
+        if (st.phaser > 1) st.phaser--;
+        burst(tubePoint(frame(st.s), st.a, SHIP_R), 6, 6); fx('zapped');
+      }
+    }
+  }
+  st.eshots = st.eshots.filter(sh => !sh.dead);
+}
 function rivalStep(r, now, dt, vBase) {
   const s0 = r.s;
   // aim: the safe line of the next obstacle (sloppier and later for stragglers)
@@ -527,7 +556,7 @@ function rivalStep(r, now, dt, vBase) {
     // carries them past; only steady burning, clean lines and phaser hits keep them behind you.
     const gap = r.s - st.s, want = st.s - [4, 14, 26][r.i];
     const err = want - r.s;                                  // > 0: they're behind where they want to be
-    if (err > 0) tv = Math.max(tv, st.v * 0.98 + Math.min(err, 60) * 0.55);
+    if (err > 0) tv = Math.max(tv, st.v * (0.98 + 0.012 * levelD()) + Math.min(err, 60) * 0.55);
     else if (gap > 140) tv *= 0.9;                           // don't vanish over the horizon either
     if (Math.sin(now * 0.31 + r.wob) > 0.92) tv *= 1.25;     // occasional burns
     tv = Math.min(tv, vBase * 2.4);
@@ -535,7 +564,9 @@ function rivalStep(r, now, dt, vBase) {
   const braking = o && o.s - r.s < 14 && obsBlocks(o, r.a, now - o.born) ? 1 : 0;
   if (braking) tv *= 0.7;
   r.braking = braking || tv < r.v - 2 ? 1 : Math.max(0, r.braking - dt * 3);
+  tv *= 1 + 0.03 * levelD();
   r.v += (tv - r.v) * Math.min(1, dt * (r.kind === 'contender' ? 2.6 : 1.6));
+  rivalGun(r, now, dt);
   r.s += r.v * dt;
   if (r.s > FINISH + 40) r.s = FINISH + 40;
   // rivals hit obstacles too (stragglers more often)
@@ -678,6 +709,7 @@ function step(inp, now, dt) {
   st.score += st.v * dt * 0.25;
   stepGuns(inp, now, dt);
   stepShots(now, dt);
+  stepEnemyShots(now, dt);
   for (const r of rivals) rivalStep(r, now, dt, vBase);
   st.bumpT = Math.max(0, st.bumpT - dt);
   for (const r of rivals) {                                  // bumping a rival costs both of you cubes
@@ -768,11 +800,14 @@ const SCN_THEMES = [
   { name: 'COLONNADE', sky: [0.15, 0.08, 0.03] },       // pillars and arches marching past
   { name: 'HELIX', sky: [0.02, 0.1, 0.12] },            // two strands spiralling around the track
   { name: 'PYRAMIDS', sky: [0.14, 0.09, 0.05] },        // stepped cube mountains in the distance
+  { name: 'CRYSTAL SPIRES', sky: [0.04, 0.05, 0.12] },  // thin glittering needles of small cubes
+  { name: 'HOOPS', sky: [0.12, 0.03, 0.08] },           // giant rings of cubes the track flies through
+  { name: 'ART OCEAN', sky: [0.02, 0.06, 0.13] },       // rolling waves of cubes on both sides
 ];
 let sceneryTheme = 0, scnShown = false;
 const FOG0 = FOG.clone();
 const hrand = (q, k) => { const x = Math.sin(q * 127.1 + k * 311.7 + sceneryTheme * 74.7) * 43758.5453; return x - Math.floor(x); };
-function sliceCubes(q, out) {           // fills out[] with [lateral, up, along, size, spin] for slice q; lateral/up in metres
+function sliceCubes(q, out, now = 0) {           // fills out[] with [lateral, up, along, size, spin] for slice q; lateral/up in metres
   out.length = 0;
   const th = sceneryTheme, R = (k) => hrand(q, k);
   if (th === 0) {                       // ART CITY: a tower each side, 2.4 m blocks stacked up from below the floor
@@ -789,6 +824,19 @@ function sliceCubes(q, out) {           // fills out[] with [lateral, up, along,
   } else if (th === 3) {                // HELIX: two strands, radius 15
     for (const st2 of [0, Math.PI]) { const u = q * 0.42 + st2; out.push([Math.cos(u) * 15, Math.sin(u) * 15, 0, 1.8, 0.8]); }
     if (R(1) < 0.3) out.push([(R(2) * 2 - 1) * 40, 10 + R(3) * 25, 0, 1.2, 1]);
+  } else if (th === 5) {                // CRYSTAL SPIRES: needles of small cubes, both sides
+    for (const side of [-1, 1]) {
+      if (R(side + 4) < 0.45) continue;
+      const x = side * (8 + R(side + 6) * 26), n = 4 + Math.floor(R(side + 8) * 3);
+      for (let k = 0; k < n && out.length < SCN_PER; k++) out.push([x, -1 + k * 1.9, 0, 1.2 * (1 - k / (n + 2)), 0.6]);
+    }
+  } else if (th === 6) {                // HOOPS: a ring of 12 cubes all the way round every 10th slice
+    if (q % 10 === 0) for (let k = 0; k < 12; k++) { const u = k / 12 * Math.PI * 2; out.push([Math.cos(u) * 12, Math.sin(u) * 12, 0, 2.2, 0.3]); }
+  } else if (th === 7) {                // ART OCEAN: rows of cubes that roll like waves
+    for (let k = -5; k <= 5 && out.length < SCN_PER; k++) {
+      if (Math.abs(k) < 2) continue;
+      const x = k * 6.5; out.push([x, -2 + 2.6 * Math.sin(q * 0.35 + k * 0.7 + now * 2.2), 0, 2.6, 0]);
+    }
   } else {                              // PYRAMIDS: stepped mountains every 5th slice, far out on alternating sides
     if (q % 5 === 0) {
       const side = R(1) < 0.5 ? -1 : 1, x0 = side * (16 + R(2) * 16), lv = 3 + Math.floor(R(3) * 2);
@@ -813,7 +861,7 @@ function drawScenery(now) {
   for (let q = q0; q <= q1 && n < SCN_N; q++) {
     const sq = q * SCN_SLICE, F = frame(sq), U = radial(F, o.floorA + Math.PI), Xs = radial(F, o.floorA + Math.PI / 2);
     const rise = clamp((st.s + 230 - sq) / 60);          // things grow up out of the haze as they come into range
-    for (const [x, y, z, size, spin] of sliceCubes(q, scnBuf)) {
+    for (const [x, y, z, size, spin] of sliceCubes(q, scnBuf, now)) {
       if (n >= SCN_N) break;
       const p = add(add(add(F.C, mul(Xs, x)), mul(U, y)), mul(F.T, z));
       let A = Xs, B = F.T, Cc = U;
@@ -923,6 +971,13 @@ function draw(now, dt) {
   }
   obstacles.length = 0; obstacles.push(...keep);
   // ---- phaser shots: bright streaks
+  for (let j = 0; j < ESHOT_MAX; j++) {
+    const sh = st.eshots[j];
+    if (!sh) { hide(I_ESHOT + 2 * j); hide(I_ESHOT + 2 * j + 1); continue; }
+    const len = 4.6, F = frame(sh.s + (sh.v < st.v ? len * 0.5 : -len * 0.5)), R = radial(F, sh.a), X = cross(F.T, R), Z = mul(R, -1), P = add(F.C, mul(R, SHIP_R));
+    putBolt(I_ESHOT + 2 * j, P, X, F.T, Z, 0.6, len); putBolt(I_ESHOT + 2 * j + 1, P, X, F.T, Z, 0.16, len * 0.85);
+    aGlow[I_ESHOT + 2 * j] = 2.2; aGlow[I_ESHOT + 2 * j + 1] = 3.0;
+  }
   for (let j = 0; j < SHOT_MAX; j++) {
     const sh = st.shots[j];
     if (!sh) { hide(I_SHOT + 2 * j); hide(I_SHOT + 2 * j + 1); continue; }
@@ -1121,6 +1176,12 @@ let darkZones = [], openZones = [];
 let segT0 = 0, songEnd = 0, progFloor = 0, pendingSwitch = null, switching = false, recSwitches = [], filmBassT0 = 0, filmSw = [];
 let menuHold = 0, menuRep = 0;
 let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') ? 'trial' : (localStorage.getItem('ctr_mode') || 'song'), FINISH = 1e9;
+// ---- campaign: 8 levels, each its own song and scenery; finish in the top 3 to pass a level, pass all 8 to win the game.
+// Every level is a little harder: faster rivals that shoot more often.
+const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
+let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
+const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
+const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
@@ -1134,10 +1195,25 @@ function applyFilter() {
 applyFilter();
 if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat', path: '' }]; }
 { const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
+{ // the campaign's songs: the same 8 for everyone with this music library (picked by a fixed hash), never two from one album
+  const hs = (t) => { let h = 2166136261; for (const ch of t) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h; };
+  const pool = songs.filter(s => s.path).slice().sort((a, b) => hs('ctr' + a.path) - hs('ctr' + b.path)), seen = new Set();
+  for (const s of pool) { if (campLevels.length >= CAMP_N) break; if (seen.has(s.album)) continue; seen.add(s.album); campLevels.push(s); }
+  if (!campLevels.length) campLevels = songs.slice(0, CAMP_N);
+  campLevel = Math.min(campDone(), campLevels.length - 1);
+}
 const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function renderMenu() {
   $('sound').textContent = hasInst ? `soundtrack: ${songs.length} instrumentals` : '';
-  $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
+  $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : mode === 'campaign' ? '◀ &nbsp;CAMPAIGN — finish top 3 to pass each level&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
+  if (mode === 'campaign') {             // the level list: cleared, next up, locked
+    const done = campDone();
+    $('songs').innerHTML = campLevels.map((s, i) => {
+      const lock = i > done, tag = i < done ? '✓' : i === done ? '▶' : '🔒';
+      return `<div class="song ${i === campLevel ? 'sel' : ''}" style="${lock ? 'opacity:.45' : ''}">${tag} &nbsp;LEVEL ${i + 1} — ${lock ? '???' : s.title} <span class="al">${lock ? '' : '· ' + SCN_THEMES[i % SCN_THEMES.length].name.toLowerCase() + ' scenery'}</span></div>`;
+    }).join('') + `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">${done >= campLevels.length ? '★ GAME COMPLETE — every level cleared ★' : `cleared ${done} of ${campLevels.length} · finish in the top 3 to pass`}</div>`;
+    return;
+  }
   const box = $('songs'), rows = 13, start = clamp(sel - 6, 0, Math.max(0, songs.length - rows));
   const cs = songs[sel], tops = { song: lbLoad('ctr_lb_song_' + (cs.path || cs.title))[0], trial: lbLoad('ctr_lb_trial_' + (cs.path || cs.title))[0] };
   $('help').dataset.top = '';
@@ -1198,7 +1274,7 @@ function toast(txt) {
 // change songs mid-race (L2 / R2): the new song starts playing, and from that moment its beats build the track ahead;
 // your score, ship, turbo and the rivals all carry on. The tunnel's shape stays the same so nothing jumps.
 async function switchSong(dir) {
-  if (switching || pendingSwitch || state !== 'play' || TEST || FILM || st.dead || st.brokeAt != null || !songs.length || !actx) return;
+  if (switching || pendingSwitch || state !== 'play' || mode === 'campaign' || TEST || FILM || st.dead || st.brokeAt != null || !songs.length || !actx) return;
   if (mode !== 'trial' && FINISH < 1e8) return;          // the end wall is already coming
   switching = true;
   let i = songs.indexOf(curSong); i = ((i < 0 ? sel : i) + dir + songs.length) % songs.length; sel = i;
@@ -1246,7 +1322,12 @@ async function startSong(song) {
   plan = makePlan(h); resetState();
   simT = 0; tickN = 0; recLog = []; recRun = null; filmT = 0; recChecks = []; filmIdx = 0; filmRun = 0;
   segT0 = 0; songEnd = songDur; progFloor = 0; pendingSwitch = null; switching = false; recSwitches = []; filmBassT0 = 0;
-  darkZones = buildDark(plan, 0); openZones = buildOpen(plan, darkZones, 0); sceneryTheme = h % SCN_THEMES.length;
+  darkZones = buildDark(plan, 0); openZones = buildOpen(plan, darkZones, 0); sceneryTheme = mode === 'campaign' ? campLevel % SCN_THEMES.length : h % SCN_THEMES.length;
+  if (!openZones.length && songDur > 60) {   // every song gets at least one open-sky stretch: clear the dark sections out of its way
+    const pitTs = plan.filter(e => e.type === 'pit').map(e => e.t);
+    let t0 = Math.round(songDur * 0.4); for (let k = 0; k < 40 && pitTs.some(p => p > t0 - 8 && p < t0 + OPEN_DUR + 4); k++) t0 += 3;
+    darkZones = darkZones.filter(([a, b]) => b < t0 - 6 || a > t0 + OPEN_DUR + 6); openZones = [[t0, t0 + OPEN_DUR]];
+  }
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
   END_CELLS.forEach(c => { c.v = null; });
   if (FILM && songBuf && song.path) filmBass = bassEnvelope(songBuf);
@@ -1261,6 +1342,7 @@ async function startSong(song) {
   $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
   $('song').textContent = song.title;
   const b = localStorage.getItem(bestKey());
+  if (mode === 'campaign') { $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass`; } else
   $('best').textContent = mode === 'trial' ? (b ? 'best ' + fmtT(+b) : 'no time yet') + ` · ${FINISH} m` : 'best ' + (b || 0);
   state = 'play';
 }
@@ -1315,6 +1397,7 @@ function finish(complete, why) {
   fx('silence');
   if (REC) saveReplay(complete, why);
   state = 'over';
+  if (mode === 'campaign') { campaignResult(complete, why); return; }
   if (complete && st.brokeAt != null) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
   if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden'); renderMenu();
@@ -1334,6 +1417,20 @@ function finish(complete, why) {
   localStorage.setItem(bestKey(), best);
   $('msg').innerHTML = `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits` + tail;
   if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
+}
+function campaignResult(complete, why) {
+  if (srcNode) try { srcNode.stop(); } catch (e) {}
+  $('menu').classList.remove('hidden');
+  const place = st.finishPos || st.pos, ord = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
+  let msg;
+  if (complete && st.brokeAt != null && place <= 3) {
+    const was = campDone(); if (campLevel + 1 > was) localStorage.setItem('ctr_camp', campLevel + 1);
+    if (campLevel + 1 >= campLevels.length) msg = `★ YOU BEAT THE GAME ★ — level ${campLevel + 1} cleared in ${ord(place)} · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">every level cleared · START = play it again</span>`;
+    else { msg = `LEVEL ${campLevel + 1} CLEARED — ${ord(place)} place · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">START = level ${campLevel + 2}: ${campLevels[campLevel + 1].title}</span>`; campLevel++; }
+    fx('upgrade', 4, true);
+  } else if (complete && st.brokeAt != null) msg = `FINISHED ${ord(place)} — you need the top 3 to pass level ${campLevel + 1}<br><span style="font-size:14px;opacity:.8">START = try again</span>`;
+  else msg = `${why || 'OUT OF ENERGY'} — level ${campLevel + 1} not cleared<br><span style="font-size:14px;opacity:.8">START = try again</span>`;
+  renderMenu(); $('msg').innerHTML = msg;
 }
 function showBoard() {
   $('songs').innerHTML = `<div class="song" style="text-align:center;opacity:.8">${curSong.title} — ${mode === 'trial' ? 'fastest times' : 'high scores'}</div>` + lbTable(lbLoad());
@@ -1371,7 +1468,15 @@ function frameBody() {
   if (state === 'entry') { stepEntry(inp, lastTyped); lastTyped = ''; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.up || inp.down || inp.left || inp.right || inp.rnd || inp.lb || inp.rb || inp.padY) && showBoardUntil) { showBoardUntil = 0; renderMenu(); }
   if (state === 'menu' || state === 'over') {
-    if (inp.left || inp.right) { mode = mode === 'trial' ? 'song' : 'trial'; localStorage.setItem('ctr_mode', mode); renderMenu(); }
+    if (inp.left || inp.right) { mode = MODES[(MODES.indexOf(mode) + (inp.right ? 1 : MODES.length - 1)) % MODES.length]; localStorage.setItem('ctr_mode', mode); $('msg').textContent = ''; renderMenu(); }
+    if (mode === 'campaign') {           // campaign menu: D-pad picks among the levels you've unlocked, START plays it
+      const top = Math.min(campDone(), campLevels.length - 1);
+      if (inp.up || inp.down) { campLevel = clamp(campLevel + (inp.up ? -1 : 1), 0, top); renderMenu(); }
+      if (inp.ok) startSong(campLevels[campLevel]);
+      if (!st.s && st.s !== 0) resetState();
+      st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
+      draw(tNow, dt); updateEnv(); renderer.render(scene, camera); return;
+    }
     // song picking on the pad: D-pad steps (hold = scroll, speeding up), L1 / R1 = previous / next album,
     // Y = random song
     const dir = inp.upHeld ? -1 : inp.downHeld ? 1 : 0;
@@ -1441,7 +1546,7 @@ function frameBody() {
   // survive mode: the end of the song is the end of the tunnel
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
-    st.brokeAt = now; st.finishT = now; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
+    st.brokeAt = now; st.finishT = now; st.finishPos = st.pos; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
     $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
   }
@@ -1449,6 +1554,7 @@ function frameBody() {
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
   $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
+  $('pos').style.color = mode === 'campaign' ? (st.pos <= 3 ? '#7dff9a' : '#ff6a5a') : '';   // campaign: green while you'd pass
   $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS', 'QUAD PHASERS'][st.phaser];
   drawPops();
   if (mode === 'trial') { $('time').textContent = fmtT(Math.max(0, now)); $('dist').textContent = `${Math.max(0, Math.round(FINISH - st.s))} m to go`; }
@@ -1491,7 +1597,7 @@ function filmInput() {
 function songMeta() { return { dur: songDur, onsets: onsets.length, plan: plan.length, planSum: Math.round(plan.reduce((m, e) => m + e.t * 1000, 0)) }; }
 function saveReplay(complete, why) {
   if (!curSong || !tickN) return;
-  const rp = { v: 1, song: { path: curSong.path, title: curSong.title, album: curSong.album }, mode, seed: recSeed, mirrors: MIRRORS, wall: WALL,
+  const rp = { v: 1, song: { path: curSong.path, title: curSong.title, album: curSong.album }, mode, level: campLevel, seed: recSeed, mirrors: MIRRORS, wall: WALL,
     ticks: tickN, endT: simT, sr: actx ? actx.sampleRate : null, meta: songMeta(), complete: !!complete, why: why || '', score: Math.round(st.score), finishT: st.finishT || null,
     date: new Date().toISOString(), checks: recChecks, switches: recSwitches, inputs: recLog };
   const txt = JSON.stringify(rp);
@@ -1504,7 +1610,7 @@ function saveReplay(complete, why) {
 resetState();
 if (FILM) {
   REPLAY = await (await fetch(FILM)).json();
-  mode = REPLAY.mode; MIRRORS = REPLAY.mirrors; WALL = REPLAY.wall; mat.uniforms.uWall.value = WALL;
+  mode = REPLAY.mode; campLevel = REPLAY.level || 0; MIRRORS = REPLAY.mirrors; WALL = REPLAY.wall; mat.uniforms.uWall.value = WALL;
   const song = songs.find(x => x.path === REPLAY.song.path) || allSongs.find(x => x.path === REPLAY.song.path) || REPLAY.song;
   vClock = 1000; await startSong(song);
   for (const w of REPLAY.switches || []) {     // decode every song the race switched to, up front
