@@ -873,7 +873,7 @@ function step(inp, now, dt) {
     const tl = now - o.born;
     const hit = obsBlocks(o, st.a, tl);
     if (hit && st.inv === 0 && !st.dead) {
-      st.energy -= 22 * (1 - 0.35 * easeL()); st.v *= 0.5;   // early levels: ~7 crashes to wreck instead of ~5 st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;
+      st.energy -= 22 * (1 - 0.35 * easeL()); st.v *= 0.5; st.hitAt = now; st.shake = 0.55; st.flash = 0.55; st.inv = 0.7; st.combo = 1; st.hits++;   // early levels: ~7 crashes to wreck instead of ~5
       o.smashed = now; burst(tubePoint(frame(st.s), st.a, SHIP_R), 12, 8); fx('crash');
       if (st.phaser > 1) st.phaser--;
     } else if (!hit) { addPts(50 * st.combo, 'DODGE'); }
@@ -885,7 +885,7 @@ function step(inp, now, dt) {
       st.energy = clamp(st.energy + 4, 0, 100); showCombo();
     } else p.alive = false;
   }
-  if (!st.dead && st.energy > 0 && easeL() > 0) st.energy = Math.min(100, st.energy + 1.2 * easeL() * dt);   // early levels: the ship slowly repairs itself
+  if (!st.dead && st.energy > 0 && easeL() > 0 && now - (st.hitAt ?? -9) > 4) st.energy = Math.min(100, st.energy + 1.2 * easeL() * dt);   // waits 4 s after a crash so you see the damage   // early levels: the ship slowly repairs itself
   if (qs.has('god')) st.energy = Math.max(st.energy, 12);
   if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); fx('explode'); }
   // campaign: 3 spare ships per race. Wrecked (or fell through the cage)? The ship is rebuilt where you are and you race
@@ -1254,7 +1254,7 @@ function syncAtt(now) {
   const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
   const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
   const dmg = 1 - st.energy / 100;
-  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 85))));
+  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 100))));
   const cellPos = (j) => { const [lx, ly, lz] = SHIP_CELLS[j]; return add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz)); };
   let have = st.att.filter(Boolean).length;
   for (const j of DETACH_ORDER) {               // break off: outer cubes first, tumbling away behind
@@ -1415,7 +1415,7 @@ function draw(now, dt) {
   const X = add(mul(X0, Math.cos(bank)), mul(Z0, Math.sin(bank))), Z = add(mul(X0, -Math.sin(bank)), mul(Z0, Math.cos(bank)));
   const shipP = add(add(Fs.C, mul(Rs, SHIP_R)), mul(Rs, -0.08 * Math.sin(now * 9)));
   const dmg = 1 - st.energy / 100;
-  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 85))));
+  const want = st.dead ? 0 : Math.max(5, Math.round(SHIP_N * (0.2 + 0.8 * clamp(st.energy / 100))));
   let have = st.att.filter(Boolean).length;
   const cellPos = (j) => { const [lx, ly, lz] = SHIP_CELLS[j]; return add(add(add(shipP, mul(X, lx)), mul(Fs.T, ly)), mul(Z, lz)); };
   syncAtt(now);
