@@ -139,8 +139,8 @@ const mat = new THREE.ShaderMaterial({
       vec3 c = tx * lit * dk + (tx * vTint * vGlow * 1.9 + vTint * vGlow * vGlow * 0.22) * gk;
       // headlamp: a white cone from the ship's nose
       vec3 Lv = vW - uLampPos; float ld = length(Lv); Lv /= max(ld, 1e-3);
-      float cone = smoothstep(0.82, 0.96, dot(Lv, uLampDir));
-      float lamp = uLamp * cone / (1.0 + ld * ld * 0.0035) * (0.35 + 0.65 * abs(dot(normalize(vN), Lv)));
+      float cone = smoothstep(0.55, 0.9, dot(Lv, uLampDir));
+      float lamp = uLamp * cone / (1.0 + ld * ld * 0.0009) * (0.35 + 0.65 * abs(dot(normalize(vN), Lv)));
       for (int k = 0; k < 4; k++) {          // rivals' headlamps light the dark too
         if (uRL[k] <= 0.0) continue;
         vec3 Lr = vW - uRLPos[k]; float lr = length(Lr); Lr /= max(lr, 1e-3);
@@ -852,7 +852,7 @@ function drawScenery(now) {
   const mix = o ? clamp((st.s - (o.s0 - 40)) / 40) * clamp((o.s1 + 20 - st.s) / 30) : 0;
   const sky = SCN_THEMES[sceneryTheme].sky;
   FOG.setRGB(FOG0.r + (sky[0] - FOG0.r) * mix, FOG0.g + (sky[1] - FOG0.g) * mix, FOG0.b + (sky[2] - FOG0.b) * mix);
-  mat.uniforms.uDensity.value = 0.021 - 0.012 * mix;
+  mat.uniforms.uDensity.value = (0.021 - 0.012 * mix) * (1 - 0.45 * (st.lampLvl || 0));   // headlights see further
   if (!want) { if (scnShown) { for (let i = 0; i < SCN_N; i++) hide(I_SCN + i); scnShown = false; } return; }
   scnShown = true;
   let n = 0;
@@ -921,7 +921,7 @@ function draw(now, dt) {
     const F = frame(s), C = F.C, T = F.T, N1 = F.N1, N2 = F.N2;
     const ahead = s - st.s, grow = (s > FINISH + 2.2 ? 0 : clamp((LEN - BEHIND - ahead) / 10)) * SP * 0.97;
     const wave = Math.exp(-(((ahead - sinceBeat * 160) / 4) ** 2)) * (0.4 + 0.6 * bass);
-    const far = clamp(1.2 - ahead / 110), g0 = 0.06 + 0.8 * wave + 0.12 * pulse;
+    const far = clamp(1.2 - ahead / 110), g0 = 0.06 + 0.8 * wave + 0.12 * pulse + 0.18 * (1 - st.dark);
     const op = st.open ? clamp((s - st.open.s0) / 7) * clamp((st.open.s1 - s) / 7) : 0;   // how open the roof is at this ring
     for (let k = 0; k < NA; k++) {
       const i = r * NA + k, a = k * 2 * Math.PI / NA + twist * s, ca = Math.cos(a), sa = Math.sin(a);
@@ -1151,10 +1151,10 @@ function draw(now, dt) {
   drawRivals(now, dark);
   st.lampLvl = lerp(st.lampLvl || 0, st.lights && !st.dead ? 1 : 0, Math.min(1, dt * 14));
   const lampOn = st.lampLvl * (dmg > 0.5 && Math.random() < (dmg - 0.5) * 0.4 ? 0.3 : 1);
-  const nose = add(shipP, mul(Fs.T, 1.9)), Fa = frame(st.s + 16);
+  const nose = add(add(shipP, mul(Fs.T, 1.9)), mul(radial(Fs, st.a), -1.2)), Fa = frame(st.s + 34);
   mat.uniforms.uLamp.value = lampOn * 2.2;
   mat.uniforms.uLampPos.value.set(...nose);
-  mat.uniforms.uLampDir.value.set(...norm(sub(tubePoint(Fa, st.a, RAD - 1.9), nose)));
+  mat.uniforms.uLampDir.value.set(...norm(sub(Fa.C, nose)));   // aim down the middle of the tube: lights the whole bore ahead
   if (lampOn > 0.05) for (const j of NOSE_CELLS) if (st.att[j]) { aGlow[I_SHIP + j] = 1.2 + 1.4 * lampOn; aTint.set([1.5, 1.5, 1.45], (I_SHIP + j) * 3); }
   if (dark > 0.05) for (const o of obstacles) for (const c of o.cubes) aGlow[c.i] *= 1 - 0.6 * dark;
   mesh.instanceMatrix.needsUpdate = true; glowAttr.needsUpdate = true; tintAttr.needsUpdate = true; mirrorAttr.needsUpdate = true;
