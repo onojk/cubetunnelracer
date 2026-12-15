@@ -875,8 +875,27 @@ const OPT_ITEMS = [
 const optsEl = document.createElement('div');
 optsEl.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,4,16,.72);z-index:70;font-family:DejaVu Sans Mono,monospace;color:#fff';
 document.body.appendChild(optsEl);
-let optsOpen = false, optSel = 0;
+let optsOpen = false, optSel = 0, screen = 'main', mainSel = 0;
+const MAIN_ITEMS = [
+  { name: 'CAMPAIGN', sub: 'finish top 3 to pass each level', go: () => pickMode('campaign') },
+  { name: 'SURVIVE THE SONG', sub: 'pick any song, last to the end', go: () => pickMode('song') },
+  { name: 'TIME TRIAL', sub: 'race the clock to the finish line', go: () => pickMode('trial') },
+  { name: 'DIFFICULTY', get: () => DIFFS[diff], step: d => { diff = (diff + (d < 0 ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff); campLevel = Math.min(campDone(), campLevels.length - 1); } },
+  { name: 'OPTIONS', sub: 'brightness, volume, voice, shake…', go: () => { screen = 'opts'; optSel = 0; renderOpts(); } },
+];
+function pickMode(m) { mode = m; localStorage.setItem('ctr_mode', mode); screen = null; optsOpen = false; optsEl.style.display = 'none'; saveOpts(); applyOpts(); $('msg').textContent = ''; $('menu').classList.remove('hidden'); renderMenu(); }
+function openMain() { screen = 'main'; optsOpen = true; mainSel = Math.max(0, ['campaign', 'song', 'trial'].indexOf(mode)); optsEl.style.display = 'flex'; renderOpts(); }
+function renderMain() {
+  optsEl.innerHTML = `<div style="min-width:640px;padding:30px 44px;border:1px solid #c58bff55;border-radius:10px;background:#0b0820ee;box-shadow:0 0 50px #b04dff33;text-align:center">
+    <div style="font-size:54px;font-weight:bold;margin-bottom:4px;text-shadow:${neon('#c58bff')}">CUBE TUNNEL RACER</div>
+    <div style="font-size:15px;opacity:.75;margin-bottom:22px">every cube is a piece of Jonathan Kendall's art</div>`
+    + MAIN_ITEMS.map((it, i) => { const on = i === mainSel, col = it.name === 'DIFFICULTY' ? DIFF_COL[diff] : '#3dffd2';
+      return `<div style="padding:9px 16px;margin:4px 0;border-radius:6px;font-size:24px;${on ? `background:${col}26;color:${col};text-shadow:0 0 10px ${col}` : ''}">${on ? '▶ ' : ''}${it.name}${it.get ? ` &nbsp;◀ <b style="color:${col}">${it.get()}</b> ▶` : ''}
+        ${on && it.sub ? `<div style="font-size:13px;opacity:.75;margin-top:2px">${it.sub}</div>` : ''}</div>`; }).join('')
+    + `<div style="margin-top:18px;font-size:13px;opacity:.7">D-pad up / down: choose · left / right: change · A / START: go · B on the song menu: back here</div></div>`;
+}
 function renderOpts() {
+  if (screen === 'main') { renderMain(); return; }
   const bar = (v, max) => `<span style="display:inline-block;width:160px;height:10px;border:1px solid #ffffff55;margin-left:14px;vertical-align:middle"><span style="display:block;height:100%;width:${Math.round(100 * v / max)}%;background:#3dffd2;box-shadow:0 0 8px #3dffd2"></span></span>`;
   const bars = { BRIGHTNESS: [OPT.bright, 200], 'WALL BRIGHTNESS': [WALL * 100, 120], 'MUSIC VOLUME': [OPT.music, 100], 'SOUND EFFECTS': [OPT.sfx, 100], 'SCREEN SHAKE': [OPT.shake, 150] };
   optsEl.innerHTML = `<div style="min-width:620px;padding:28px 40px;border:1px solid #3dffd255;border-radius:10px;background:#0b0820ee;box-shadow:0 0 40px #3dffd233">
@@ -885,9 +904,16 @@ function renderOpts() {
       <span>${i === optSel ? '▶ ' : '&nbsp;&nbsp;'}${it.name}</span><span>${it.press ? '' : '◀ ' + it.get() + ' ▶'}${bars[it.name] ? bar(...bars[it.name]) : ''}</span></div>`).join('')
     + `<div style="margin-top:16px;font-size:13px;opacity:.7;text-align:center">D-pad up / down: choose · left / right: change · A: select · B / SELECT / O: back</div></div>`;
 }
-function openOpts() { optsOpen = true; optSel = 0; optsEl.style.display = 'flex'; renderOpts(); }
-function closeOpts() { optsOpen = false; optsEl.style.display = 'none'; saveOpts(); applyOpts(); renderMenu(); }
+function openOpts() { optsOpen = true; screen = 'opts'; optSel = 0; optsEl.style.display = 'flex'; renderOpts(); }
+function closeOpts() { saveOpts(); applyOpts(); openMain(); }   // options always return to the title menu
 function stepOpts(inp) {
+  if (screen === 'main') {
+    if (inp.up || inp.down) { mainSel = (mainSel + (inp.up ? MAIN_ITEMS.length - 1 : 1)) % MAIN_ITEMS.length; renderOpts(); }
+    const it = MAIN_ITEMS[mainSel];
+    if ((inp.left || inp.right) && it.step) { it.step(inp.left ? -1 : 1); renderOpts(); }
+    if (inp.ok) { if (it.go) it.go(); else if (it.step) { it.step(1); renderOpts(); } }
+    return;
+  }
   if (inp.opts || inp.back) { closeOpts(); return; }
   if (inp.up || inp.down) { optSel = (optSel + (inp.up ? OPT_ITEMS.length - 1 : 1)) % OPT_ITEMS.length; renderOpts(); }
   const it = OPT_ITEMS[optSel];
@@ -1403,6 +1429,7 @@ function renderMenu() {
     `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">best on this song: ${tops.trial ? 'time ' + fmtT(tops.trial.v) + ' ' + tops.trial.n : 'no time yet'} · ${tops.song ? 'score ' + tops.song.v.toLocaleString() + ' ' + tops.song.n : 'no score yet'}</div>`;
 }
 renderMenu(); applyOpts();
+if (!TEST && !FILM) { $('menu').classList.add('hidden'); openMain(); } else { screen = null; }
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const bestKey = () => (mode === 'trial' ? 'ctr_tt_' : 'ctr_best_') + (curSong ? curSong.path || curSong.title : '');
 
@@ -1657,7 +1684,7 @@ function frameBody() {
   const inp = readInput();
   adjustWall(inp);
   if (optsOpen) { stepOpts(inp); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
-  if ((state === 'menu' || state === 'over') && inp.opts && !okLock) { openOpts(); return; }
+  if ((state === 'menu' || state === 'over') && (inp.opts || inp.back) && !okLock && state !== 'entry') { $('menu').classList.add('hidden'); openMain(); return; }
   if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
     if (perfNow() < okLock) { $('menu').classList.add('hidden'); }
     else { $('menu').classList.remove('hidden'); banner.style.opacity = 0; okLock = 0; }
