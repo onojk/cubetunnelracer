@@ -523,7 +523,12 @@ function buildTouch() {
 }
 function updateTouch() {
   if (!IS_TOUCH) return;
-  if (!touchUI) buildTouch();
+  if (!touchUI) {
+    buildTouch();
+    const h = document.getElementById('help');      // touch-screen version of the keyboard / gamepad help
+    if (h) h.innerHTML = 'D-pad: pick · <b>A</b>: go · <b>B</b>: back · <b>L / R</b>: album or difficulty · <b>Y</b>: random song<br>'
+      + 'racing: drag on the left half to steer · BOOST · FIRE · BRAKE · ◀◀ ▶▶ dash · 💡 headlights · ❚❚ pause';
+  }
   const m = state === 'play' && !optsOpen && !trophyOpen ? 'race' : state === 'loading' || state === 'setup' ? 'none' : 'menu';
   if (m === touchMode) return;
   touchMode = m; T.held = {}; T.steer = 0;
