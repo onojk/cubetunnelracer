@@ -437,6 +437,10 @@ function stepSetup(gp) {
     $('msg').textContent = 'controller saved — press START to race';
   } else renderSetup();
 }
+let selPrev = false;
+function padSelect(gp) {   // SELECT / BACK / VIEW button (standard index 8), edge-triggered
+  const down = !!(gp && gp.buttons[8] && gp.buttons[8].pressed), edge = down && !selPrev; selPrev = down; return edge;
+}
 function readInput() {
   const gp = getPad();
   const B = BIND ? Object.assign({}, BIND_STD, BIND) : BIND_STD;
@@ -461,6 +465,7 @@ function readInput() {
     ok: pressed.has('Enter') || pressed.has('Space') || e.start || e.boost,
     rnd: pressed.has('KeyR'), setup: pressed.has('KeyC'), inst: pressed.has('KeyI'), lights: pressed.has('KeyL') || e.lights, fire: pressed.has('KeyF') || pressed.has('KeyJ') || e.fire, fireHeld: keys.has('KeyF') || keys.has('KeyJ') || !!h.fire,
     dimDown: pressed.has('Minus'), dimUp: pressed.has('Equal'), mirrors: pressed.has('KeyM'),
+    opts: pressed.has('KeyO') || padSelect(gp), back: pressed.has('Backspace') || pressed.has('Escape') || e.brake,
     padName: gp ? gp.id : '', padStd: gp ? gp.mapping === 'standard' : true,
     upHeld: keys.has('ArrowUp') || !!h.up || sy === -1, downHeld: keys.has('ArrowDown') || !!h.down || sy === 1,
     prevSong: pressed.has('BracketLeft') || e.prevSong, nextSong: pressed.has('BracketRight') || e.nextSong,
@@ -839,8 +844,55 @@ function stepIntro() { if (introT && perfNow() - introT > 3.2) { introEl.style.o
 const ORD = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
 const ORD_WORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth'];
 function say(text) {     // spoken announcer (the browser's built-in voice), quietly skipped where there is none
-  if (!SFX_ON || !window.speechSynthesis) return;
+  if (!SFX_ON || !window.speechSynthesis || !OPT.voice) return;
   try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; u.pitch = 0.9; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+}
+// ---- OPTIONS screen (O or SELECT on the menu): brightness, music / effects volume, voice, shake, mirrors, fps, difficulty
+const OPT_DEF = { bright: 100, music: 100, sfx: 100, voice: 1, shake: 100, fps: 1 };
+let OPT = Object.assign({}, OPT_DEF); try { Object.assign(OPT, JSON.parse(localStorage.getItem('ctr_opts') || '{}')); } catch (e) {}
+const saveOpts = () => { try { localStorage.setItem('ctr_opts', JSON.stringify(OPT)); } catch (e) {} };
+let musicGain = null;
+function musicOut() { if (!musicGain) { musicGain = actx.createGain(); musicGain.connect(actx.destination); } musicGain.gain.value = (OPT.music / 100) ** 1.6; return musicGain; }
+function applyOpts() {
+  renderer.domElement.style.filter = OPT.bright === 100 ? '' : `brightness(${OPT.bright / 100})`;
+  if (musicGain) musicGain.gain.value = (OPT.music / 100) ** 1.6;
+  if (SFX_ON) try { sfx.setVolume((OPT.sfx / 100) ** 1.6); } catch (e) {}
+  $('fps').style.display = OPT.fps ? '' : 'none';
+}
+const OPT_ITEMS = [
+  { name: 'BRIGHTNESS', get: () => OPT.bright + '%', step: d => { OPT.bright = clamp(OPT.bright + d * 10, 50, 200); } },
+  { name: 'WALL BRIGHTNESS', get: () => Math.round(WALL * 100) + '%', step: d => { WALL = clamp(Math.round((WALL + d * 0.1) * 10) / 10, 0.1, 1.2); mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL); } },
+  { name: 'MUSIC VOLUME', get: () => OPT.music + '%', step: d => { OPT.music = clamp(OPT.music + d * 10, 0, 100); } },
+  { name: 'SOUND EFFECTS', get: () => OPT.sfx + '%', step: d => { OPT.sfx = clamp(OPT.sfx + d * 10, 0, 100); fx('upgrade', 1, false); } },
+  { name: 'ANNOUNCER VOICE', get: () => OPT.voice ? 'ON' : 'OFF', step: () => { OPT.voice = OPT.voice ? 0 : 1; } },
+  { name: 'SCREEN SHAKE', get: () => OPT.shake + '%', step: d => { OPT.shake = clamp(OPT.shake + d * 25, 0, 150); } },
+  { name: 'MIRROR BLOCKS', get: () => MIRRORS ? 'ON' : 'OFF', step: () => { MIRRORS = !MIRRORS; localStorage.setItem('ctr_mirrors', MIRRORS ? 'on' : 'off'); } },
+  { name: 'SHOW FPS', get: () => OPT.fps ? 'ON' : 'OFF', step: () => { OPT.fps = OPT.fps ? 0 : 1; } },
+  { name: 'CAMPAIGN DIFFICULTY', get: () => DIFFS[diff], step: d => { diff = (diff + (d < 0 ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff); campLevel = Math.min(campDone(), campLevels.length - 1); } },
+  { name: 'RESET TO DEFAULTS', get: () => '', step: () => { Object.assign(OPT, OPT_DEF); WALL = 0.5; mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL); }, press: true },
+  { name: 'BACK', get: () => '', step: () => closeOpts(), press: true },
+];
+const optsEl = document.createElement('div');
+optsEl.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(6,4,16,.72);z-index:70;font-family:DejaVu Sans Mono,monospace;color:#fff';
+document.body.appendChild(optsEl);
+let optsOpen = false, optSel = 0;
+function renderOpts() {
+  const bar = (v, max) => `<span style="display:inline-block;width:160px;height:10px;border:1px solid #ffffff55;margin-left:14px;vertical-align:middle"><span style="display:block;height:100%;width:${Math.round(100 * v / max)}%;background:#3dffd2;box-shadow:0 0 8px #3dffd2"></span></span>`;
+  const bars = { BRIGHTNESS: [OPT.bright, 200], 'WALL BRIGHTNESS': [WALL * 100, 120], 'MUSIC VOLUME': [OPT.music, 100], 'SOUND EFFECTS': [OPT.sfx, 100], 'SCREEN SHAKE': [OPT.shake, 150] };
+  optsEl.innerHTML = `<div style="min-width:620px;padding:28px 40px;border:1px solid #3dffd255;border-radius:10px;background:#0b0820ee;box-shadow:0 0 40px #3dffd233">
+    <div style="font-size:44px;font-weight:bold;text-align:center;margin-bottom:18px;text-shadow:${neon('#3dffd2')}">OPTIONS</div>`
+    + OPT_ITEMS.map((it, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 14px;font-size:19px;border-radius:5px;${i === optSel ? 'background:#3dffd233;color:#3dffd2;text-shadow:0 0 8px #3dffd2' : ''}">
+      <span>${i === optSel ? '▶ ' : '&nbsp;&nbsp;'}${it.name}</span><span>${it.press ? '' : '◀ ' + it.get() + ' ▶'}${bars[it.name] ? bar(...bars[it.name]) : ''}</span></div>`).join('')
+    + `<div style="margin-top:16px;font-size:13px;opacity:.7;text-align:center">D-pad up / down: choose · left / right: change · A: select · B / SELECT / O: back</div></div>`;
+}
+function openOpts() { optsOpen = true; optSel = 0; optsEl.style.display = 'flex'; renderOpts(); }
+function closeOpts() { optsOpen = false; optsEl.style.display = 'none'; saveOpts(); applyOpts(); renderMenu(); }
+function stepOpts(inp) {
+  if (inp.opts || inp.back) { closeOpts(); return; }
+  if (inp.up || inp.down) { optSel = (optSel + (inp.up ? OPT_ITEMS.length - 1 : 1)) % OPT_ITEMS.length; renderOpts(); }
+  const it = OPT_ITEMS[optSel];
+  if ((inp.left || inp.right) && !it.press) { it.step(inp.left ? -1 : 1); applyOpts(); saveOpts(); renderOpts(); }
+  if (inp.ok) { it.step(1); if (optsOpen) { applyOpts(); saveOpts(); renderOpts(); } }
 }
 let okLock = 0, finalMinOn = false, finalWasTop3 = null, finalWarnT = -9;
 function finishHTML(p, good) {
@@ -1284,7 +1336,7 @@ function draw(now, dt) {
 
   // ---- camera: behind and above the ship, "down" is the wall under the ship
   const camS = st.s - 4.8, Fc = frame(camS), Rc = radial(Fc, st.camA);
-  const sh = st.shake;
+  const sh = st.shake * OPT.shake / 100;
   const cp = add(add(Fc.C, mul(Rc, RAD - 3.25)), [sh * (Math.random() - 0.5), sh * (Math.random() - 0.5), sh * (Math.random() - 0.5)]);
   const Fl = frame(st.s + 10), look = add(Fl.C, mul(radial(Fl, st.camA + wrap(st.a - st.camA) * 0.45), RAD - 2.6));
   camera.position.set(...cp); camera.up.set(...mul(Rc, -1)); camera.lookAt(...look);
@@ -1350,7 +1402,7 @@ function renderMenu() {
     `<div class="song ${start + j === sel ? 'sel' : ''}">${s.title} <span class="al">— ${s.album}</span></div>`).join('') +
     `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">best on this song: ${tops.trial ? 'time ' + fmtT(tops.trial.v) + ' ' + tops.trial.n : 'no time yet'} · ${tops.song ? 'score ' + tops.song.v.toLocaleString() + ' ' + tops.song.n : 'no score yet'}</div>`;
 }
-renderMenu();
+renderMenu(); applyOpts();
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const bestKey = () => (mode === 'trial' ? 'ctr_tt_' : 'ctr_best_') + (curSong ? curSong.path || curSong.title : '');
 
@@ -1441,7 +1493,7 @@ async function startSong(song) {
   if (TEST || !song.path) { res = syntheticSong(); testT0 = perfNow(); }
   else {
     actx = actx || new AudioContext(FILM ? (REPLAY.sr ? { sampleRate: REPLAY.sr } : {}) : { sampleRate: 48000 });
-    if (SFX_ON) sfx.init(actx);
+    if (SFX_ON) { sfx.init(actx); sfx.setVolume((OPT.sfx / 100) ** 1.6); }
     const buf = await actx.decodeAudioData(await (await fetch(song.path)).arrayBuffer());
     songBuf = buf; songDur = buf.duration; res = analyse(buf);
   }
@@ -1466,7 +1518,7 @@ async function startSong(song) {
     if (srcNode) try { srcNode.stop(); } catch (e) {}
     srcNode = actx.createBufferSource(); srcNode.buffer = songBuf;
     analyser = actx.createAnalyser(); analyser.fftSize = 128;
-    srcNode.connect(analyser); analyser.connect(actx.destination);
+    srcNode.connect(analyser); analyser.connect(musicOut());
     await actx.resume(); t0 = actx.currentTime + 0.05; srcNode.start(t0);
     srcNode.onended = () => { if (state === 'play' && st.brokeAt == null) finish(mode !== 'trial', "TIME'S UP — the song ended"); };
   }
@@ -1604,6 +1656,8 @@ function frameBody() {
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   const inp = readInput();
   adjustWall(inp);
+  if (optsOpen) { stepOpts(inp); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
+  if ((state === 'menu' || state === 'over') && inp.opts && !okLock) { openOpts(); return; }
   if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
     if (perfNow() < okLock) { $('menu').classList.add('hidden'); }
     else { $('menu').classList.remove('hidden'); banner.style.opacity = 0; okLock = 0; }

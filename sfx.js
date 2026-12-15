@@ -210,4 +210,5 @@ export function holeWarn() {                       // hole in the cage dead ahea
   [0, 0.12].forEach(d => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = 1180;
     env(g, t + d, 0.004, 0.11, 0.08); chain(o, filt('lowpass', 3000), g, bus); o.start(t + d); o.stop(t + d + 0.1); });
 }
+export function setVolume(v) { if (bus) bus.gain.value = 0.55 * v; }
 export function silence() { engine({ playing: false }); pit(false); }
