@@ -773,6 +773,37 @@ function shed(p, tile, vel, sc) {          // a real ship cube breaking off, sam
   aTile[I_DEB + i] = tile; tileAttr.needsUpdate = true;
 }
 let comboTimer = 0;
+// ---- final-minute race alert + finishing announcement
+const banner = document.createElement('div');
+banner.style.cssText = 'position:fixed;left:50%;top:27%;transform:translateX(-50%);font:bold 30px DejaVu Sans Mono,monospace;text-align:center;pointer-events:none;opacity:0;white-space:nowrap;text-shadow:0 0 14px #000,0 0 4px #000';
+document.body.appendChild(banner);
+const ORD = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
+const ORD_WORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth', 'thirteenth'];
+function say(text) {     // spoken announcer (the browser's built-in voice), quietly skipped where there is none
+  if (!SFX_ON || !window.speechSynthesis) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; u.pitch = 0.9; u.volume = 1; speechSynthesis.speak(u); } catch (e) {}
+}
+let finalMinOn = false, finalWasTop3 = null, finalWarnT = -9;
+function raceAlert(now) {
+  // seconds left: song time in survive / campaign, distance at the current speed in time trial
+  const left = mode === 'trial' ? (FINISH < 1e8 ? (FINISH - st.s) / Math.max(st.v, 10) : 1e9) : songEnd - now;
+  if (st.brokeAt != null) {                         // finished: hold the result up big
+    const p = st.finishPos || st.pos, good = mode === 'trial' || p <= 3;
+    banner.innerHTML = `YOU FINISHED <span style="font-size:52px">${ORD(p)}</span>` + (mode === 'trial' ? '' : `<br><span style="font-size:20px">${p <= 3 ? 'TOP 3 — LEVEL CLEARED!' : 'not top 3 — level not cleared'}</span>`);
+    banner.style.color = good ? '#7dff9a' : '#ff6a5a'; banner.style.opacity = 1; return;
+  }
+  if (st.dead || state !== 'play' || left > 60 || left < 0) { banner.style.opacity = 0; finalMinOn = false; finalWasTop3 = null; return; }
+  const top3 = st.pos <= 3, secs = Math.ceil(left);
+  if (!finalMinOn) { finalMinOn = true; fx('finalMinute'); say(top3 ? `Final minute. You are in ${ORD_WORD[st.pos]} place. Hold on.` : `Final minute. You are in ${ORD_WORD[st.pos]}. Get into the top three!`); }
+  else if (finalWasTop3 !== null && top3 !== finalWasTop3 && now - finalWarnT > 2.5) {     // dropped out of / climbed into the top 3
+    finalWarnT = now; fx(top3 ? 'intoTop3' : 'outOfTop3'); say(top3 ? `${ORD_WORD[st.pos]} place!` : `You dropped to ${ORD_WORD[st.pos]}!`);
+  }
+  finalWasTop3 = top3;
+  const blink = top3 ? 1 : (Math.floor(now * 3) % 2 ? 1 : 0.35);
+  banner.innerHTML = top3 ? `FINAL MINUTE · ${secs}s — you're <span style="font-size:40px">${ORD(st.pos)}</span> · HOLD IT!`
+                          : `FINAL MINUTE · ${secs}s — you're <span style="font-size:40px">${ORD(st.pos)}</span><br><span style="font-size:22px">GET INTO THE TOP 3!</span>`;
+  banner.style.color = top3 ? '#7dff9a' : '#ff6a5a'; banner.style.opacity = blink;
+}
 function showCombo() { const el = document.getElementById('combo'); el.textContent = st.combo > 1 ? `x${st.combo}` : '+100'; el.style.opacity = 1; comboTimer = 0.6; }
 
 // ------------------------------------------------------------------ draw everything for this frame
@@ -1397,6 +1428,7 @@ function finish(complete, why) {
   fx('silence');
   if (REC) saveReplay(complete, why);
   state = 'over';
+  banner.style.opacity = 0;
   if (mode === 'campaign') { campaignResult(complete, why); return; }
   const place = st.finishPos || st.pos, passed = complete && st.brokeAt != null && (mode === 'trial' || place <= 3);   // top 3 to move on, in every mode
   if (passed) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
@@ -1421,6 +1453,7 @@ function finish(complete, why) {
   if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
 }
 function campaignResult(complete, why) {
+  banner.style.opacity = 0;
   if (srcNode) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden');
   const place = st.finishPos || st.pos, ord = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
@@ -1549,6 +1582,7 @@ function frameBody() {
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
     st.brokeAt = now; st.finishT = now; st.finishPos = st.pos; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
+    fx(mode === 'trial' || st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${mode !== 'trial' ? (st.pos <= 3 ? '. Top three!' : '. Not top three.') : ''}`);
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
     $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
   }
@@ -1556,6 +1590,7 @@ function frameBody() {
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
   $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
+  raceAlert(now);
   $('pos').style.color = mode === 'campaign' ? (st.pos <= 3 ? '#7dff9a' : '#ff6a5a') : '';   // campaign: green while you'd pass
   $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS', 'QUAD PHASERS'][st.phaser];
   drawPops();

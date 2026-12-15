@@ -178,4 +178,31 @@ export function zapped() {                           // a rival's bolt hits you:
   const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(240, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.2);
   const g = ctx.createGain(); env(g, t, 0.002, 0.18, 0.24); chain(o, g, bus); o.start(t); o.stop(t + 0.26);
 }
+function tone(f, t, dur, vol, type = 'square') {
+  const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f;
+  env(g, t, 0.01, vol, dur); chain(o, filt('lowpass', 3200), g, bus); o.start(t); o.stop(t + dur + 0.05);
+}
+export function finalMinute() {                      // final minute: two-tone klaxon, three times
+  if (!ok('finalMin', 5)) return; const t = now();
+  for (let k = 0; k < 3; k++) { tone(660, t + k * 0.42, 0.18, 0.16); tone(495, t + k * 0.42 + 0.2, 0.18, 0.16); }
+}
+export function outOfTop3() {                        // you just dropped out of the top 3: falling warning
+  if (!ok('out3', 1.5)) return; const t = now();
+  [587, 466, 370].forEach((f, k) => tone(f, t + k * 0.13, 0.14, 0.15, 'sawtooth'));
+}
+export function intoTop3() {                         // back into the top 3: quick rising chirp
+  if (!ok('in3', 1.5)) return; const t = now();
+  [523, 659, 784].forEach((f, k) => tone(f, t + k * 0.09, 0.12, 0.13));
+}
+export function podium() {                           // finished in the top 3: fanfare
+  if (!ok('podium', 3)) return; const t = now();
+  [523, 659, 784, 1047].forEach((f, k) => tone(f, t + 0.35 + k * 0.14, k === 3 ? 0.7 : 0.16, 0.15, 'triangle'));
+  [523, 659, 784].forEach(f => tone(f, t + 0.35 + 4 * 0.14, 0.8, 0.08, 'triangle'));
+}
+export function missed() {                           // finished outside the top 3: sad trombone-ish slide
+  if (!ok('missed', 3)) return; const t = now() + 0.35;
+  [392, 370, 349].forEach((f, k) => tone(f, t + k * 0.3, 0.26, 0.13, 'sawtooth'));
+  const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.setValueAtTime(330, t + 0.9); o.frequency.linearRampToValueAtTime(300, t + 1.7);
+  env(g, t + 0.9, 0.02, 0.13, 0.8); chain(o, filt('lowpass', 1800), g, bus); o.start(t + 0.9); o.stop(t + 1.8);
+}
 export function silence() { engine({ playing: false }); pit(false); }
