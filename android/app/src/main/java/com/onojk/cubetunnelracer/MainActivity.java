@@ -5,7 +5,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
+import android.widget.FrameLayout;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -20,6 +23,8 @@ import androidx.annotation.NonNull;
 
 import com.google.android.gms.ads.AdError;
 import com.google.android.gms.ads.AdRequest;
+import com.google.android.gms.ads.AdSize;
+import com.google.android.gms.ads.AdView;
 import com.google.android.gms.ads.FullScreenContentCallback;
 import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.MobileAds;
@@ -50,6 +55,7 @@ public class MainActivity extends Activity {
     private final AtomicBoolean adsStarted = new AtomicBoolean(false);
     private volatile InterstitialAd interstitial;
     private volatile RewardedAd rewarded;
+    private AdView banner;                    // small banner: title menu + pause screen only
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -84,7 +90,14 @@ public class MainActivity extends Activity {
                 return !HOST.equals(r.getUrl().getHost());   // never leave the game
             }
         });
-        setContentView(web);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        banner = new AdView(this);
+        banner.setAdSize(AdSize.BANNER);
+        banner.setAdUnitId(getString(R.string.ad_banner));
+        banner.setVisibility(View.GONE);
+        root.addView(banner, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
+        setContentView(root);
         hideBars();
         if (b != null) web.restoreState(b); else web.loadUrl(START);
         startConsent();
@@ -100,7 +113,7 @@ public class MainActivity extends Activity {
 
     private void startAds() {
         if (adsStarted.getAndSet(true)) return;
-        new Thread(() -> MobileAds.initialize(this, st -> ui.post(() -> { loadInterstitial(); loadRewarded(); }))).start();
+        new Thread(() -> MobileAds.initialize(this, st -> ui.post(() -> { loadInterstitial(); loadRewarded(); banner.loadAd(new AdRequest.Builder().build()); }))).start();
     }
 
     private void js(String fn) { ui.post(() -> web.evaluateJavascript("window." + fn + "&&window." + fn + "()", null)); }
@@ -140,6 +153,7 @@ public class MainActivity extends Activity {
             interstitial = null; ui.post(() -> ad.show(MainActivity.this)); return true;
         }
         @JavascriptInterface public boolean rewardedReady() { return rewarded != null; }
+        @JavascriptInterface public void banner(boolean show) { ui.post(() -> banner.setVisibility(show && adsStarted.get() ? View.VISIBLE : View.GONE)); }
         @JavascriptInterface public boolean isTestBuild() { return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0; }
         @JavascriptInterface public void showRewarded() {
             RewardedAd ad = rewarded; if (ad == null) return;
@@ -185,8 +199,8 @@ public class MainActivity extends Activity {
         return super.onKeyDown(code, e);
     }
 
-    @Override protected void onPause() { super.onPause(); web.onPause(); }      // the game pauses itself when hidden
-    @Override protected void onResume() { super.onResume(); web.onResume(); hideBars(); }
+    @Override protected void onPause() { super.onPause(); web.onPause(); if (banner != null) banner.pause(); }      // the game pauses itself when hidden
+    @Override protected void onResume() { super.onResume(); web.onResume(); if (banner != null) banner.resume(); hideBars(); }
     @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); web.saveState(o); }
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (banner != null) banner.destroy(); web.destroy(); super.onDestroy(); }
 }

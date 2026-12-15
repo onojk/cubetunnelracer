@@ -12,6 +12,7 @@ val ad = Properties().apply { if (adFile.exists()) adFile.inputStream().use { lo
 val TEST_APP = "ca-app-pub-3940256099942544~3347511713"
 val TEST_INTERSTITIAL = "ca-app-pub-3940256099942544/1033173712"
 val TEST_REWARDED = "ca-app-pub-3940256099942544/5224354917"
+val TEST_BANNER = "ca-app-pub-3940256099942544/6300978111"
 
 android {
     namespace = "com.onojk.cubetunnelracer"
@@ -37,6 +38,7 @@ android {
             resValue("string", "admob_app_id", TEST_APP)
             resValue("string", "ad_interstitial", TEST_INTERSTITIAL)
             resValue("string", "ad_rewarded", TEST_REWARDED)
+            resValue("string", "ad_banner", TEST_BANNER)
         }
         release {
             isMinifyEnabled = false
@@ -44,6 +46,7 @@ android {
             resValue("string", "admob_app_id", ad.getProperty("appId", TEST_APP))
             resValue("string", "ad_interstitial", ad.getProperty("interstitial", TEST_INTERSTITIAL))
             resValue("string", "ad_rewarded", ad.getProperty("rewarded", TEST_REWARDED))
+            resValue("string", "ad_banner", ad.getProperty("banner", TEST_BANNER))
         }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

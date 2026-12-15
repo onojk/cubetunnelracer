@@ -1894,6 +1894,14 @@ function offerRewarded() {
   if (!rewardedReady() || adBonus) return '';
   return `<br><span id="adBtn" style="display:inline-block;margin-top:10px;padding:8px 16px;border:2px solid #ffd23d;border-radius:8px;color:#ffd23d;font-size:16px;text-shadow:0 0 8px #ffd23d;pointer-events:auto;cursor:pointer">▶ WATCH AN AD: +2 SPARE SHIPS ON YOUR RETRY <span style="opacity:.7">(X)</span></span>`;
 }
+// small banner along the bottom of the title menu and the pause screen only (never during a race)
+let bannerOn = false;
+function updateBanner() {
+  const want = !!ADS && optsOpen && (screen === 'main' || screen === 'pause');
+  if (want === bannerOn) return;
+  bannerOn = want; optsEl.style.paddingBottom = want ? '58px' : '';
+  try { ADS.banner && ADS.banner(want); } catch (e) {}
+}
 function watchRewarded() { if (rewardedReady()) try { ADS.showRewarded(); } catch (e) {} }
 window.onAdReward = () => { adBonus = 2; fx('upgrade', 4, true); say('Two extra ships on your next try.'); const b = $('adBtn'); if (b) b.outerHTML = '<br><span style="color:#7dff9a;font-size:16px">+2 SPARE SHIPS READY — START = try again</span>'; };
 window.onAdOpen = () => { if (actx && actx.state === 'running') actx.suspend(); };
@@ -1982,7 +1990,7 @@ function frameBody() {
   const tNow = perfNow(); let dt = Math.min(0.1, tNow - prevT); prevT = tNow;
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fpsShow = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
   if (state === 'setup') { stepSetup(getPad()); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
-  updateTouch();
+  updateTouch(); updateBanner();
   const inp = readInput();
   adjustWall(inp);
   if (trophyOpen) { if (perfNow() > trophyOpen && inp.ok) { trophyOpen = 0; trophyEl.style.display = 'none'; okLock = 0; banner.style.opacity = 0; $('menu').classList.remove('hidden'); } st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
