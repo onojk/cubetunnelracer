@@ -342,7 +342,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, lives: mode === 'campaign' ? [5, 3, 1, 0][diff] : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, finalSaid: false, lives: mode === 'campaign' ? [5, 3, 1, 0][diff] : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -941,8 +941,9 @@ function raceAlert(now) {
   }
   if (st.dead || state !== 'play' || left > 60 || left < 0 || introT) { banner.style.opacity = 0; finalMinOn = false; finalWasTop3 = null; return; }
   const top3 = st.pos <= 3, secs = Math.ceil(left);
-  if (!finalMinOn) { finalMinOn = true; fx('finalMinute'); say(top3 ? `Final minute. You are in ${ORD_WORD[st.pos]} place. Hold on.` : `Final minute. You are in ${ORD_WORD[st.pos]}. Get into the top three!`); }
-  else if (finalWasTop3 !== null && top3 !== finalWasTop3 && now - finalWarnT > 2.5) {     // dropped out of / climbed into the top 3
+  if (!finalMinOn) finalMinOn = true;
+  if (!st.finalSaid) { st.finalSaid = true; fx('finalMinute'); say(top3 ? `Final minute. You are in ${ORD_WORD[st.pos]} place. Hold on.` : `Final minute. You are in ${ORD_WORD[st.pos]}. Get into the top three!`); }
+  else if (finalWasTop3 !== null && top3 !== finalWasTop3 && now - finalWarnT > 6) {     // dropped out of / climbed into the top 3
     finalWarnT = now; fx(top3 ? 'intoTop3' : 'outOfTop3'); say(top3 ? `${ORD_WORD[st.pos]} place!` : `You dropped to ${ORD_WORD[st.pos]}!`);
   }
   finalWasTop3 = top3;
