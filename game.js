@@ -666,7 +666,7 @@ function stepShots(now, dt) {
 function step(inp, now, dt) {
   const prog = Math.max(progFloor, clamp((now - segT0) / songDur)), I = intensityAt(now - segT0);
   const vBase = 32 + 20 * prog + 14 * I;
-  if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; fx('lights', st.lights); }
+  if (inp.lights && !inp._lightsUsed) { st.lights = !st.lights; inp._lightsUsed = true; fx('lights', st.lights); st.lightsMsgT = now; }
   if (st.turbo <= 0) st.turboLock = true;
   if (st.turboLock && st.turbo >= 60) st.turboLock = false;
   const wasBoosting = st.boosting;
@@ -1398,11 +1398,13 @@ function finish(complete, why) {
   if (REC) saveReplay(complete, why);
   state = 'over';
   if (mode === 'campaign') { campaignResult(complete, why); return; }
-  if (complete && st.brokeAt != null) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
+  const place = st.finishPos || st.pos, passed = complete && st.brokeAt != null && (mode === 'trial' || place <= 3);   // top 3 to move on, in every mode
+  if (passed) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
   if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden'); renderMenu();
-  const nxt = complete && st.brokeAt != null ? songs[sel] : null;
-  const tail = nxt ? `<br><span style="font-size:14px;opacity:.8">LEVEL CLEAR — START = next level: ${nxt.title} · D-pad = pick another song or mode</span>`
+  const nxt = passed ? songs[sel] : null, ord = `${place}${['st', 'nd', 'rd'][place - 1] || 'th'}`;
+  const tail = nxt ? `<br><span style="font-size:14px;opacity:.8">LEVEL CLEAR in ${ord} — START = next level: ${nxt.title} · D-pad = pick another song or mode</span>`
+             : complete && st.brokeAt != null ? `<br><span style="font-size:14px;opacity:.8">finished ${ord} — top 3 to clear the level · START = try again</span>`
                    : `<br><span style="font-size:14px;opacity:.8">START / Enter = race again · D-pad = pick another song or mode</span>`;
   if (mode === 'trial') {
     if (complete) {
@@ -1563,6 +1565,7 @@ function frameBody() {
   const pitAhead = pits.find(p => p.s0 - st.s > 0 && p.s0 - st.s < 220);
   $('speedo').textContent = st.inPit ? 'PIT  —  REPAIRING' : `SPEED ${Math.round(st.v * 6)}${st.boosting ? '  BOOST' : ''}${st.combo > 1 ? '  x' + st.combo : ''}${pitAhead ? '   ·   PIT AHEAD' : ''}${st.energy < 30 && !st.dead ? '   ·   DAMAGE' : ''}${st.lights ? '   ·   LIGHTS' : ''}`;
   if (st.open && st.s > st.open.s0 - 120 && st.s < st.open.s0 + 40) $('speedo').textContent = 'OPEN SKY — ' + SCN_THEMES[sceneryTheme].name + '  ·  mind the holes in the cage';
+  if (st.lightsMsgT != null && now - st.lightsMsgT < 1.2 && now >= st.lightsMsgT) $('speedo').textContent = st.lights ? 'HEADLIGHTS ON' : 'HEADLIGHTS OFF';   // so you can see Y registered
   if (st.dark > 0.3 && !st.lights && !st.dead) $('speedo').textContent = (Math.floor(tNow * 3) % 2 ? 'DARK — press Y for lights' : 'DARK');
   $('energy').firstElementChild.style.width = st.energy + '%';
   $('plasma').firstElementChild.style.width = st.plasma + '%';

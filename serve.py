@@ -7,6 +7,8 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8780
 
 class H(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def end_headers(self):   # never let Chrome keep an old game.js: every update shows up on the next launch
+        self.send_header('Cache-Control', 'no-store'); super().end_headers()
     def do_POST(self):
         if self.path.split('?')[0] != '/replay': self.send_error(404); return
         n = int(self.headers.get('Content-Length', 0))
