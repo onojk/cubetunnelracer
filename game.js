@@ -515,6 +515,10 @@ function drawPops() {
 const CONTENDER_GLOW = [[1.4, 0.4, 1.2], [0.4, 1.3, 1.4], [1.5, 1.1, 0.3]];
 function resetRivals() {
   rivals.length = 0;
+  if (mode === 'trial') {             // time trial is a solo run: rival slot 0 is used to draw your ghost
+    for (let k = 0; k < RCN; k++) aTile[I_RIV + k] = Math.floor(simRand() * ATLAS.tiles / 6);
+    tileAttr.needsUpdate = true; return;
+  }
   for (let i = 0; i < RIV_N; i++) {
     const contender = i < 3, kind = contender ? 'contender' : (i % 3 === 0 ? 'blocker' : 'straggler');
     rivals.push({ i, kind, s: contender ? 40 + i * 9 : 6 + simRand() * 70, a: -Math.PI / 2 + (simRand() - 0.5) * 2.4, w: 0, v: 22,
@@ -830,15 +834,87 @@ const introEl = document.createElement('div');
 introEl.style.cssText = 'position:fixed;left:50%;top:22%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;white-space:nowrap;font-family:DejaVu Sans Mono,monospace;font-weight:bold;transition:opacity .5s;z-index:55';
 document.body.appendChild(introEl);
 let introT = 0;
+// ---- TIME TRIAL: pick a stage, race the clock alone against a TIME TO BEAT and your own GHOST.
+// The track is the same every run of a stage. Your best run is saved as a ghost (a see-through blue ship) that
+// you race next time; the clock shows how far ahead (green −) or behind (red +) of it you are, with splits at
+// 25 / 50 / 75 % of the stage. Beat par for bronze, 88 % of par for silver, 78 % for gold.
+const ghostKey = (song = curSong) => 'ctr_ghost_' + (song ? song.path || song.title : '');
+let ghost = null, ghostRec = [], ghostRecT = -1, ttSplit = 0, ttSplitT = -9, ttPrevBest = 0, ttLastDelta = null;
+function ghostLoad() { try { const g = JSON.parse(localStorage.getItem(ghostKey()) || 'null'); return g && g.f === FINISH && g.d && g.d.length >= 6 ? g : null; } catch (e) { return null; } }
+function ghostAtT(t) {                      // where the ghost was at race time t (null once it has finished)
+  const d = ghost.d, n = d.length / 3, T = t * 100;
+  if (T < d[0] || T >= d[(n - 1) * 3]) return null;
+  let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m * 3] <= T) lo = m; else hi = m; }
+  const f = (T - d[lo * 3]) / Math.max(1, d[hi * 3] - d[lo * 3]);
+  let da = (d[hi * 3 + 2] - d[lo * 3 + 2]) / 1000; da -= 2 * Math.PI * Math.round(da / (2 * Math.PI));
+  return { s: lerp(d[lo * 3 + 1], d[hi * 3 + 1], f) / 10, a: d[lo * 3 + 2] / 1000 + da * f };
+}
+function ghostTimeAtS(sv) {                 // when the ghost reached distance sv
+  const d = ghost.d, n = d.length / 3, S = sv * 10;
+  if (S <= d[1]) return d[0] / 100; if (S >= d[(n - 1) * 3 + 1]) return null;
+  let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (d[m * 3 + 1] <= S) lo = m; else hi = m; }
+  const f = (S - d[lo * 3 + 1]) / Math.max(1e-6, d[hi * 3 + 1] - d[lo * 3 + 1]);
+  return lerp(d[lo * 3], d[hi * 3], f) / 100;
+}
+function drawGhost(now) {
+  const g = mode === 'trial' && ghost && state === 'play' ? ghostAtT(now) : null;
+  if (!g || g.s - st.s < -30 || g.s - st.s > 170 || Math.abs(g.s - st.s) < 1.2) { for (let k = 0; k < RCN; k++) hide(I_RIV + k); return; }
+  const F = frame(g.s), R = radial(F, g.a), X = cross(F.T, R), Z = mul(R, -1), P = add(F.C, mul(R, SHIP_R));
+  RIVAL_CELLS.forEach(([lx, ly, lz], k) => {
+    const idx = I_RIV + k;
+    put(idx, add(add(add(P, mul(X, lx)), mul(F.T, ly)), mul(Z, lz)), X, F.T, Z, 0.3);
+    aTint.set([0.45, 0.85, 1.7], idx * 3); aGlow[idx] = 1.1 + 0.6 * Math.sin(now * 11 + k * 1.7);
+  });
+}
+const ttMedal = (t) => { const par = trialPar(); return t <= par * 0.78 ? 'GOLD' : t <= par * 0.88 ? 'SILVER' : t <= par ? 'BRONZE' : null; };
+const ttTarget = () => ttPrevBest || trialPar();
+const fmtD = (d) => (d < 0 ? '−' : '+') + Math.abs(d).toFixed(2);
+const ttEl = document.createElement('div');
+ttEl.style.cssText = 'position:fixed;left:50%;top:8px;transform:translateX(-50%);text-align:center;pointer-events:none;display:none;font-family:DejaVu Sans Mono,monospace;font-weight:bold;color:#fff;z-index:50';
+document.body.appendChild(ttEl);
+const splitEl = document.createElement('div');
+splitEl.style.cssText = 'position:fixed;left:50%;top:34%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .3s;white-space:nowrap;font-family:DejaVu Sans Mono,monospace;font-weight:bold;color:#fff;z-index:54';
+document.body.appendChild(splitEl);
+function stepTrial(now) {                   // every frame of a time trial: record the ghost, run the clock, call the splits
+  if (mode !== 'trial' || state !== 'play') { ttEl.style.display = 'none'; splitEl.style.opacity = 0; return; }
+  if (now >= 0 && st.brokeAt == null && now - ghostRecT >= 0.1) { ghostRec.push(Math.round(now * 100), Math.round(st.s * 10), Math.round(wrap(st.a) * 1000)); ghostRecT = now; }
+  const t = st.brokeAt != null ? st.finishT : Math.max(0, now);
+  const tg = ghost && st.brokeAt == null ? ghostTimeAtS(st.s) : null, delta = tg != null && now > 0.5 ? t - tg : null;
+  if (ttSplit < 3 && st.brokeAt == null && st.s >= FINISH * (ttSplit + 1) / 4) {
+    ttSplit++; ttSplitT = perfNow();
+    const ok = delta == null || delta <= 0, col = delta == null ? '#ffd23d' : ok ? '#3dff6a' : '#ff4a4a';
+    splitEl.innerHTML = `<div style="font-size:min(3vw,34px);text-shadow:${neon(col)}">SPLIT ${ttSplit} / 3</div>`
+      + `<div style="font-size:min(9vw,110px);line-height:1;text-shadow:${neon(col)}">${fmtT(t)}</div>`
+      + (delta != null ? `<div style="font-size:min(4.5vw,54px);color:${col};text-shadow:${neon(col)}">${fmtD(delta)}</div>` : '');
+    splitEl.style.opacity = 1; fx(ok ? 'intoTop3' : 'outOfTop3');
+  }
+  if (perfNow() - ttSplitT > 1.8) splitEl.style.opacity = 0;
+  if (st.brokeAt != null) { ttEl.style.display = 'none'; return; }
+  const dcol = delta == null ? '#fff' : delta <= 0 ? '#3dff6a' : '#ff4a4a';
+  ttEl.style.display = 'block';
+  ttEl.innerHTML = `<div style="font-size:54px;line-height:1.05;text-shadow:${neon('#ffd23d')}">${fmtT(t)}</div>`
+    + `<div style="font-size:16px;margin-top:2px;text-shadow:0 0 6px #000">TIME TO BEAT <span style="color:#ffd23d">${fmtT(ttTarget())}</span> ${ttPrevBest ? '(your best)' : '(par)'}`
+    + (delta != null ? ` &nbsp;·&nbsp; GHOST <span style="color:${dcol};text-shadow:0 0 8px ${dcol}">${fmtD(delta)}</span>` : ghost ? '' : ' &nbsp;·&nbsp; <span style="opacity:.7">no ghost yet — set a time</span>') + `</div>`;
+}
+function ttFinishHTML() {
+  const t = st.finishT, medal = ttMedal(t), rec = !ttPrevBest || t < ttPrevBest, col = rec ? '#ffd23d' : medal ? '#3dff6a' : '#ff4a4a';
+  return `<div style="font-size:min(4vw,46px);text-shadow:${neon(col)}">FINISH TIME</div>`
+    + `<div style="font-size:min(15vw,180px);line-height:1;text-shadow:${neon(col)}">${fmtT(t)}</div>`
+    + (rec ? `<div style="font-size:min(4vw,48px);color:#ffe46b;text-shadow:${neon('#ffb000')}">★ NEW RECORD ★${ttPrevBest ? ' &nbsp;' + fmtD(t - ttPrevBest) : ''}</div>`
+           : `<div style="font-size:min(3vw,36px);color:#ff8a7a;text-shadow:${neon('#ff3d3d')}">${fmtD(t - ttPrevBest)} &nbsp;vs best ${fmtT(ttPrevBest)}</div>`)
+    + `<div style="font-size:min(3vw,36px);margin-top:8px;${medal ? `color:${TROPHY_COL[medal][0]};text-shadow:${neon(TROPHY_COL[medal][1])}` : 'color:#ff8a7a'}">${medal ? `${MEDAL_ICON[medal]} ${medal} MEDAL` : `NO MEDAL — par is ${fmtT(trialPar())}`}</div>`;
+}
 function showIntro(song) {
   const col = mode === 'campaign' ? '#ff3df0' : mode === 'trial' ? '#ffd23d' : '#3dffd2';
   const big = mode === 'campaign' ? `LEVEL ${campLevel + 1}` : mode === 'trial' ? 'TIME TRIAL' : 'SURVIVE THE SONG';
-  const sub = mode === 'campaign' ? `of ${campLevels.length} · ${DIFFS[diff]} · ${SCN_THEMES[sceneryTheme].name} · finish TOP 3` : 'finish TOP 3 to clear it';
+  const sub = mode === 'campaign' ? `of ${campLevels.length} · ${DIFFS[diff]} · ${SCN_THEMES[sceneryTheme].name} · finish TOP 3`
+    : mode === 'trial' ? `TIME TO BEAT ${fmtT(ttTarget())}${ttPrevBest ? ' (your best)' : ' (par)'} · ${FINISH} m${ghost ? ' · race your ghost' : ''}` : 'finish TOP 3 to clear it';
   introEl.innerHTML = `<div style="font-size:min(15vw,190px);line-height:1;color:#fff;text-shadow:${neon(col)}">${big}</div>`
     + `<div style="font-size:min(3.2vw,40px);margin-top:18px;color:#fff;text-shadow:${neon(col)}">${song.title}</div>`
     + `<div style="font-size:min(1.8vw,22px);margin-top:10px;color:${col};text-shadow:0 0 10px #000">${sub}</div>`;
   introEl.style.opacity = 1; introT = perfNow();
-  say(mode === 'campaign' ? `Level ${NUM_WORD[campLevel + 1] || campLevel + 1}. ${song.title}. Finish in the top three.` : `${song.title}. Finish in the top three.`);
+  say(mode === 'campaign' ? `Level ${NUM_WORD[campLevel + 1] || campLevel + 1}. ${song.title}. Finish in the top three.`
+    : mode === 'trial' ? `Time trial. ${song.title}. Time to beat, ${ttTarget().toFixed(1)} seconds.` : `${song.title}. Finish in the top three.`);
 }
 function stepIntro() { if (introT && perfNow() - introT > 3.2) { introEl.style.opacity = 0; introT = 0; } }
 const ORD = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
@@ -898,6 +974,7 @@ function renderMain() {
 }
 function renderOpts() {
   if (screen === 'main') { renderMain(); return; }
+  if (screen === 'pause') { renderPause(); return; }
   const bar = (v, max) => `<span style="display:inline-block;width:160px;height:10px;border:1px solid #ffffff55;margin-left:14px;vertical-align:middle"><span style="display:block;height:100%;width:${Math.round(100 * v / max)}%;background:#3dffd2;box-shadow:0 0 8px #3dffd2"></span></span>`;
   const bars = { BRIGHTNESS: [OPT.bright, 200], 'WALL BRIGHTNESS': [WALL * 100, 120], 'MUSIC VOLUME': [OPT.music, 100], 'SOUND EFFECTS': [OPT.sfx, 100], 'SCREEN SHAKE': [OPT.shake, 150] };
   optsEl.innerHTML = `<div style="min-width:620px;padding:28px 40px;border:1px solid #3dffd255;border-radius:10px;background:#0b0820ee;box-shadow:0 0 40px #3dffd233">
@@ -907,8 +984,14 @@ function renderOpts() {
     + `<div style="margin-top:16px;font-size:13px;opacity:.7;text-align:center">D-pad up / down: choose · left / right: change · A: select · B / SELECT / O: back</div></div>`;
 }
 function openOpts() { optsOpen = true; screen = 'opts'; optSel = 0; optsEl.style.display = 'flex'; renderOpts(); }
-function closeOpts() { saveOpts(); applyOpts(); openMain(); }   // options always return to the title menu
+function closeOpts() { saveOpts(); applyOpts(); if (optsFrom === 'pause') { screen = 'pause'; optsFrom = null; renderOpts(); return; } openMain(); }   // options return to where you opened them
 function stepOpts(inp) {
+  if (screen === 'pause') {
+    if (inp.pause || inp.back) { resumeRace(); return; }
+    if (inp.up || inp.down) { pauseSel = (pauseSel + (inp.up ? PAUSE_ITEMS.length - 1 : 1)) % PAUSE_ITEMS.length; renderOpts(); }
+    if (inp.ok) PAUSE_ITEMS[pauseSel].go();
+    return;
+  }
   if (screen === 'main') {
     if (inp.up || inp.down) { mainSel = (mainSel + (inp.up ? MAIN_ITEMS.length - 1 : 1)) % MAIN_ITEMS.length; renderOpts(); }
     const it = MAIN_ITEMS[mainSel];
@@ -939,8 +1022,9 @@ function raceAlert(now) {
   const left = mode === 'trial' ? (FINISH < 1e8 ? (FINISH - st.s) / Math.max(st.v, 10) : 1e9) : songEnd - now;
   if (st.brokeAt != null) {                         // finished: hold the result up big
     const p = st.finishPos || st.pos, good = mode === 'trial' || p <= 3;
-    banner.innerHTML = finishHTML(p, good); banner.style.color = '#fff'; banner.style.opacity = 1; return;
+    banner.innerHTML = mode === 'trial' ? ttFinishHTML() : finishHTML(p, good); banner.style.color = '#fff'; banner.style.opacity = 1; return;
   }
+  if (mode === 'trial') { banner.style.opacity = 0; return; }
   if (st.dead || state !== 'play' || left > 60 || left < 0 || introT) { banner.style.opacity = 0; finalMinOn = false; finalWasTop3 = null; return; }
   const top3 = st.pos <= 3, secs = Math.ceil(left);
   if (!finalMinOn) finalMinOn = true;
@@ -1354,7 +1438,7 @@ function draw(now, dt) {
   if (state === 'play') for (const [a, b] of darkZones) dark = Math.max(dark, clamp((now - a) / 1.2) * clamp((b - now) / 1.2));
   st.dark = dark;
   mat.uniforms.uDark.value = dark;
-  drawRivals(now, dark);
+  drawRivals(now, dark); drawGhost(now);
   st.lampLvl = lerp(st.lampLvl || 0, st.lights && !st.dead ? 1 : 0, Math.min(1, dt * 14));
   const lampOn = st.lampLvl * (dmg > 0.5 && Math.random() < (dmg - 0.5) * 0.4 ? 0.3 : 1);
   const nose = add(add(shipP, mul(Fs.T, 1.9)), mul(radial(Fs, st.a), -1.2)), Fa = frame(st.s + 34);
@@ -1413,6 +1497,7 @@ let trophyOpen = 0;
 // Survive the Song: you WIN a song by breaking through the end wall in the top 3 -- 1st gold, 2nd silver, 3rd bronze.
 // Time Trial: you WIN by reaching the finish under par (the distance at the tunnel's cruising pace):
 //   gold within 80% of par, silver 90%, bronze 100%. Best medal per song is kept and shown in the song list.
+const ttRow = (s) => { const b = localStorage.getItem('ctr_tt_' + (s.path || s.title)); return b ? ` <span style="color:#ffd23d">⏱ ${fmtT(+b)}${localStorage.getItem('ctr_ghost_' + (s.path || s.title)) ? ' 👻' : ''}</span>` : ''; };
 const MEDAL_ICON = { GOLD: '🥇', SILVER: '🥈', BRONZE: '🥉' };
 const medalKey = (m = mode) => 'ctr_medal_' + m;
 const medalsLoad = (m = mode) => { try { return JSON.parse(localStorage.getItem(medalKey(m)) || '{}') || {}; } catch (e) { return {}; } };
@@ -1461,7 +1546,7 @@ if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat
 const fmtT = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 function renderMenu() {
   $('sound').textContent = hasInst ? `soundtrack: ${songs.length} instrumentals` : '';
-  $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : mode === 'campaign' ? '◀ &nbsp;CAMPAIGN — finish top 3 to pass each level&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
+  $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — SELECT A STAGE · solo vs the clock and your ghost&nbsp; ▶' : mode === 'campaign' ? '◀ &nbsp;CAMPAIGN — finish top 3 to pass each level&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
   if (mode === 'campaign') {             // the level list: cleared, next up, locked
     const done = campDone();
     $('songs').innerHTML = `<div class="song" style="text-align:center;font-weight:bold;color:${DIFF_COL[diff]};text-shadow:0 0 10px ${DIFF_COL[diff]}">◀ L1 &nbsp; DIFFICULTY: ${DIFFS[diff]} &nbsp; R1 ▶ <span class="al" style="color:#ccc">· ${['5 spare ships, gentle rivals', '3 spare ships', '1 spare ship, tougher rivals', 'no spare ships, no mercy'][diff]}</span></div>` + campLevels.map((s, i) => {
@@ -1475,7 +1560,7 @@ function renderMenu() {
   $('help').dataset.top = '';
   const MED = medalsLoad();
   box.innerHTML = songs.slice(start, start + rows).map((s, j) =>
-    `<div class="song ${start + j === sel ? 'sel' : ''}">${MEDAL_ICON[MED[s.path || s.title]] || ''} ${s.title} <span class="al">— ${s.album}</span></div>`).join('') +
+    `<div class="song ${start + j === sel ? 'sel' : ''}">${MEDAL_ICON[MED[s.path || s.title]] || ''} ${s.title} <span class="al">— ${s.album}</span>${mode === 'trial' ? ttRow(s) : ''}</div>`).join('') +
     `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">best on this song: ${tops.trial ? 'time ' + fmtT(tops.trial.v) + ' ' + tops.trial.n : 'no time yet'} · ${tops.song ? 'score ' + tops.song.v.toLocaleString() + ' ' + tops.song.n : 'no score yet'}</div>`;
 }
 renderMenu(); applyOpts();
@@ -1578,7 +1663,7 @@ async function startSong(song) {
   const h = songHash(song);
   const r1 = (h % 1000) / 1000, r2 = ((h >> 10) % 1000) / 1000;
   TK = { a: 6 + 3 * r1, b: 2 + 2 * r2, c: 4 + 3 * r2, d: 1.5 + 1.5 * r1, k: 1.7, p1: r1 * 6, p2: r2 * 6, p3: r1 * r2 * 6, p4: (r1 + r2) * 3 };
-  simSeed = FILM ? REPLAY.seed : (Math.random() * 2 ** 31) | 0; recSeed = simSeed;
+  simSeed = FILM ? REPLAY.seed : mode === 'trial' ? ((h * 2654435761) >>> 1) | 1 : (Math.random() * 2 ** 31) | 0; recSeed = simSeed;
   plan = makePlan(h); resetState();
   simT = 0; tickN = 0; recLog = []; recRun = null; filmT = 0; recChecks = []; filmIdx = 0; filmRun = 0;
   segT0 = 0; songEnd = songDur; progFloor = 0; pendingSwitch = null; switching = false; recSwitches = []; filmBassT0 = 0;
@@ -1589,6 +1674,8 @@ async function startSong(song) {
     darkZones = darkZones.filter(([a, b]) => b < t0 - 6 || a > t0 + OPEN_DUR + 6); openZones = [[t0, t0 + OPEN_DUR]];
   }
   FINISH = mode === 'trial' ? Math.round(songDur * 0.62 * 48 / 50) * 50 : 1e9;
+  ghostRec = []; ghostRecT = -1; ttSplit = 0; ttSplitT = -9; splitEl.style.opacity = 0;
+  ttPrevBest = mode === 'trial' ? +(localStorage.getItem(bestKey()) || 0) : 0; ghost = mode === 'trial' ? ghostLoad() : null;
   END_CELLS.forEach(c => { c.v = null; });
   if (FILM && songBuf && song.path) filmBass = bassEnvelope(songBuf);
   if (!TEST && !FILM && song.path) {
@@ -1677,10 +1764,9 @@ function finish(complete, why) {
   if (mode === 'trial') {
     if (complete) {
       const t = st.finishT, prev = +(localStorage.getItem(bestKey()) || 0), rec = !prev || t < prev;
-      if (rec) localStorage.setItem(bestKey(), t);
-      const par = trialPar(), medal = t <= par * 0.78 ? 'GOLD' : t <= par * 0.88 ? 'SILVER' : t <= par ? 'BRONZE' : null;
+      if (rec) { localStorage.setItem(bestKey(), t); try { localStorage.setItem(ghostKey(), JSON.stringify({ f: FINISH, t, d: ghostRec })); } catch (e) {} }
+      const par = trialPar(), medal = ttMedal(t);
       if (medal) awardMedal(curSong, medal);
-      say(medal ? `You win! ${medal.toLowerCase()} medal!` : `Too slow. Beat ${Math.round(par)} seconds to win.`);
       const win = medal ? `<span style="font-size:26px;color:${TROPHY_COL[medal][0]};text-shadow:${neon(TROPHY_COL[medal][0])}">${MEDAL_ICON[medal]} YOU WIN — ${medal} MEDAL</span><br>`
                         : `<span style="font-size:24px;color:#ff6a5a">TOO SLOW — beat par ${fmtT(par)} to win (gold ${fmtT(par * 0.78)})</span><br>`;
       $('msg').innerHTML = win + `FINISH ${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} — ${fmtT(t)}${rec ? ' · NEW BEST' : ' · best ' + fmtT(prev)} · par ${fmtT(par)} · ${st.hits} hits` + tail;
@@ -1725,8 +1811,36 @@ function showBoard() {
   showBoardUntil = perfNow() + 1e9;
 }
 function togglePause() {
-  if (state === 'play') { state = 'paused'; fx('silence'); if (actx) actx.suspend(); pausedAt = perfNow(); $('msg').textContent = 'PAUSED — Esc / Start to resume'; $('menu').classList.remove('hidden'); }
-  else if (state === 'paused') { state = 'play'; if (actx) actx.resume(); if (TEST) testT0 += perfNow() - pausedAt; $('menu').classList.add('hidden'); }
+  if (state === 'play') { state = 'paused'; fx('silence'); if (actx) actx.suspend(); pausedAt = perfNow(); openPause(); }
+  else if (state === 'paused') resumeRace();
+}
+// START / Esc mid-race: RESUME · RESTART · OPTIONS (comes back here) · QUIT to the song / level / stage list · QUIT to the title
+let pauseSel = 0, optsFrom = null;
+const PAUSE_ITEMS = [
+  { name: 'RESUME', go: () => resumeRace() },
+  { name: 'RESTART RACE', go: () => { const s = curSong; quitRace(false); startSong(s); } },
+  { name: 'OPTIONS', go: () => { screen = 'opts'; optsFrom = 'pause'; optSel = 0; renderOpts(); } },
+  { name: () => mode === 'trial' ? 'QUIT TO STAGE SELECT' : mode === 'campaign' ? 'QUIT TO LEVEL SELECT' : 'QUIT TO SONG LIST', go: () => quitRace(false) },
+  { name: 'QUIT TO TITLE MENU', go: () => quitRace(true) },
+];
+function openPause() { optsOpen = true; screen = 'pause'; pauseSel = 0; optsFrom = null; optsEl.style.display = 'flex'; $('menu').classList.add('hidden'); renderOpts(); }
+function closePanel() { optsOpen = false; optsEl.style.display = 'none'; screen = null; optsFrom = null; saveOpts(); applyOpts(); }
+function resumeRace() { closePanel(); state = 'play'; if (actx) actx.resume(); if (TEST) testT0 += perfNow() - pausedAt; $('menu').classList.add('hidden'); }
+function quitRace(toTitle) {
+  closePanel();
+  if (srcNode) { srcNode.onended = null; try { srcNode.stop(); } catch (e) {} }
+  if (actx) actx.resume();
+  fx('silence'); state = 'menu'; okLock = 0; banner.style.opacity = 0; introEl.style.opacity = 0; introT = 0;
+  ttEl.style.display = 'none'; splitEl.style.opacity = 0; $('msg').textContent = '';
+  if (toTitle) { $('menu').classList.add('hidden'); openMain(); } else { $('menu').classList.remove('hidden'); renderMenu(); }
+}
+function renderPause() {
+  const label = (it) => typeof it.name === 'function' ? it.name() : it.name;
+  optsEl.innerHTML = `<div style="min-width:560px;padding:30px 44px;border:1px solid #ffd23d55;border-radius:10px;background:#0b0820ee;box-shadow:0 0 50px #ffd23d33;text-align:center">
+    <div style="font-size:60px;font-weight:bold;margin-bottom:4px;text-shadow:${neon('#ffd23d')}">PAUSED</div>
+    <div style="font-size:15px;opacity:.75;margin-bottom:20px">${curSong ? curSong.title : ''}${mode === 'campaign' ? ` · LEVEL ${campLevel + 1} · ${DIFFS[diff]}` : mode === 'trial' ? ' · TIME TRIAL' : ' · SURVIVE THE SONG'}</div>`
+    + PAUSE_ITEMS.map((it, i) => `<div style="padding:9px 16px;margin:4px 0;border-radius:6px;font-size:24px;${i === pauseSel ? 'background:#ffd23d26;color:#ffd23d;text-shadow:0 0 10px #ffd23d' : ''}">${i === pauseSel ? '▶ ' : ''}${label(it)}</div>`).join('')
+    + `<div style="margin-top:18px;font-size:13px;opacity:.7">D-pad: choose · A: select · START / B: resume</div></div>`;
 }
 
 let envTick = 0;
@@ -1752,7 +1866,7 @@ function frameBody() {
   const inp = readInput();
   adjustWall(inp);
   if (trophyOpen) { if (perfNow() > trophyOpen && inp.ok) { trophyOpen = 0; trophyEl.style.display = 'none'; okLock = 0; banner.style.opacity = 0; $('menu').classList.remove('hidden'); } st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
-  if (optsOpen) { stepOpts(inp); st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
+  if (optsOpen) { stepOpts(inp); if (state === 'paused') { renderer.render(scene, camera); return; } if (state === 'play') return; st.v = 26; st.s += st.v * dt; draw(tNow, dt); renderer.render(scene, camera); return; }
   if ((state === 'menu' || state === 'over') && (inp.opts || inp.back) && !okLock && state !== 'entry') { $('menu').classList.add('hidden'); openMain(); return; }
   if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
     if (perfNow() < okLock) { $('menu').classList.add('hidden'); }
@@ -1847,14 +1961,20 @@ function frameBody() {
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
     st.brokeAt = now; st.finishT = now; st.finishPos = st.pos; st.finishLevel = campLevel; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
-    fx(mode === 'trial' || st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${mode !== 'trial' ? (st.pos <= 3 ? '. Top three!' : '. Not top three.') : ''}`);
+    if (mode === 'trial') {
+      ghostRec.push(Math.round(now * 100), Math.round(FINISH * 10), Math.round(wrap(st.a) * 1000));
+      const md = ttMedal(now), rec = !ttPrevBest || now < ttPrevBest;
+      fx(md || rec ? 'podium' : 'missed');
+      say(`${now.toFixed(2)} seconds.${rec ? ' New record!' : ''} ${md ? md.toLowerCase() + ' medal!' : 'No medal. Beat par to win.'}`);
+    } else { fx(st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${st.pos <= 3 ? '. Top three!' : '. Not top three.'}`); }
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
     $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
   }
   if (st.brokeAt != null && now - st.brokeAt > 2.4 && state === 'play') finish(true);
   // HUD
   $('score').textContent = Math.round(st.score).toLocaleString();
-  $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
+  $('pos').textContent = mode === 'trial' ? 'SOLO' : `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
+  stepTrial(now);
   raceAlert(now);
   if (mode === 'campaign') $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · ${DIFFS[diff]} · ships ${'♦'.repeat(st.lives + (st.dead ? 0 : 1))}`;
   $('pos').style.color = mode === 'campaign' ? (st.pos <= 3 ? '#7dff9a' : '#ff6a5a') : '';   // campaign: green while you'd pass
