@@ -1901,6 +1901,8 @@ function showBoard() {
   $('songs').innerHTML = `<div class="song" style="text-align:center;opacity:.8">${curSong.title} — ${mode === 'trial' ? 'fastest times' : 'high scores'}</div>` + lbTable(lbLoad());
   showBoardUntil = perfNow() + 1e9;
 }
+// switching apps / locking the phone mid-race pauses it (and the music) instead of racing on blind
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') togglePause(); });
 function togglePause() {
   if (state === 'play') { state = 'paused'; fx('silence'); if (actx) actx.suspend(); pausedAt = perfNow(); openPause(); }
   else if (state === 'paused') resumeRace();
