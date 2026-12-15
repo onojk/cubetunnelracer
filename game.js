@@ -523,6 +523,7 @@ function resetRivals() {
 // forwards (it catches you). Contenders fire often, stragglers now and then; more often on later campaign levels.
 // Aim is a little off on purpose, and you can see every bolt coming. A hit costs energy and one gun level.
 function rivalGun(r, now, dt) {
+  if (r.wrecked) return;
   r.gunCd = (r.gunCd == null ? 1 + simRand() * 2 : r.gunCd) - dt;
   if (r.gunCd > 0 || st.dead || st.brokeAt != null || state !== 'play' || st.s < 260 + 500 * easeL()) return;   // no shooting off the start line
   const gap = r.s - st.s, da = Math.abs(wrap(r.a - st.a));
@@ -548,6 +549,11 @@ function stepEnemyShots(now, dt) {
   st.eshots = st.eshots.filter(sh => !sh.dead);
 }
 function rivalStep(r, now, dt, vBase) {
+  if (r.wrecked) {
+    r.v *= Math.max(0, 1 - dt * 2.5); r.s += r.v * dt;
+    if (now - r.wrecked > 2.2) { r.wrecked = 0; r.att.fill(true); r.hitT = now; r.v = 18; }
+    return;
+  }
   const s0 = r.s;
   // aim: the safe line of the next obstacle (sloppier and later for stragglers)
   const o = obstacles.filter(o => o.s > r.s && o.s - r.s < 30 + 50 * r.skill).sort((a, b) => a.s - b.s)[0];
@@ -594,7 +600,20 @@ function rivalHurt(r, n, now) {
     shed(add(add(add(F.C, mul(R, SHIP_R)), mul(X, lx)), add(mul(F.T, ly), mul(R, -lz))), aTile[I_RIV + r.i * RCN + kk],
          add(mul(norm(add(X, mul(R, -1))), 4 + Math.random() * 4), mul(F.T, -4)), 0.38);
   }
-  if (r.att.filter(Boolean).length < 4) r.att.fill(true);     // a wrecked rival limps back together (keeps the field full)
+  // shot to pieces: the rival blows apart, sits dead for a moment, then is rebuilt where it stopped -- like you are
+  if (!r.wrecked && r.att.filter(Boolean).length < 5) {
+    r.wrecked = now; r.v *= 0.3;
+    const P = add(F.C, mul(R, SHIP_R));
+    for (let k = 0; k < RCN; k++) if (r.att[k]) {
+      const [lx, ly, lz] = RIVAL_CELLS[k];
+      shed(add(add(add(P, mul(X, lx)), mul(F.T, ly)), mul(R, -lz)), aTile[I_RIV + r.i * RCN + k],
+           add(mul(norm(add(add(mul(X, Math.random() * 2 - 1), mul(R, -1 - Math.random())), mul(F.T, Math.random() - 0.5))), 7 + Math.random() * 9), mul(F.T, 6)), 0.4);
+      r.att[k] = false;
+    }
+    burst(P, 26, 14); fx('explode');
+    return true;
+  }
+  return false;
 }
 function drawRivals(now, dark) {
   const lamps = [];
@@ -667,7 +686,9 @@ function stepShots(now, dt) {
     if (sh.dead) continue;
     for (const r of rivals) {
       if (!(s0 < r.s + 0.8 && sh.s >= r.s - 0.8)) continue;
-      if (Math.abs(wrap(sh.a - r.a)) < 0.24) { sh.dead = true; rivalHurt(r, 2, now); r.v *= 0.8; fx('hitRival'); addPts(250, 'HIT', tubePoint(frame(r.s), r.a, SHIP_R)); break; }
+      if (!r.wrecked && Math.abs(wrap(sh.a - r.a)) < 0.24) { sh.dead = true; const boom = rivalHurt(r, 3, now); r.v *= 0.8; fx('hitRival');
+        if (boom) { addPts(1500, 'WRECKED!', tubePoint(frame(r.s), r.a, SHIP_R)); st.shake = Math.max(st.shake, 0.3); $('combo').textContent = 'RIVAL WRECKED!'; $('combo').style.opacity = 1; comboTimer = 1.2; }
+        else addPts(250, 'HIT', tubePoint(frame(r.s), r.a, SHIP_R)); break; }
     }
   }
   st.shots = st.shots.filter(sh => !sh.dead);
@@ -724,7 +745,7 @@ function step(inp, now, dt) {
   for (const r of rivals) rivalStep(r, now, dt, vBase);
   st.bumpT = Math.max(0, st.bumpT - dt);
   for (const r of rivals) {                                  // bumping a rival costs both of you cubes
-    if (Math.abs(r.s - st.s) > 1.7 || st.dead) continue;
+    if (Math.abs(r.s - st.s) > 1.7 || st.dead || r.wrecked) continue;
     const da = wrap(st.a - r.a);
     if (Math.abs(da) < 0.36 && st.bumpT === 0) {
       st.bumpT = 0.5; st.energy -= 9 * (1 - 0.45 * easeL()); st.hitAt = now; st.shake = 0.35; rivalHurt(r, 1, now); fx('bump');
