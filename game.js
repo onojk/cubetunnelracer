@@ -275,7 +275,7 @@ function liveBass() {
   if (!analyser) return TEST ? 0.5 + 0.5 * Math.sin(perfNow() * 8) : 0;
   analyser.getByteFrequencyData(fbuf);
   let b = 0; for (let i = 1; i < 6; i++) b += fbuf[i];
-  bassMax = Math.max(bassMax * 0.999, b); return clamp(b / bassMax);
+  bassMax = Math.max(bassMax * 0.999, b, 1e-3); return clamp(b / bassMax);
 }
 let vClock = null;
 const perfNow = () => vClock != null ? vClock : performance.now() / 1000;
@@ -1090,8 +1090,10 @@ function syncAtt(now) {
 function draw(now, dt) {
   const bass = liveBass();
   while (lastOnsetIdx < onsets.length - 1 && onsets[lastOnsetIdx + 1] <= now) lastOnsetIdx++;
-  const sinceBeat = onsets.length ? now - onsets[lastOnsetIdx] : 1;
-  const pulse = Math.exp(-sinceBeat * 7) * (0.5 + 0.5 * bass);
+  // before the song's first beat (quiet intros) there is no "last beat" yet: treat it as long ago. (A negative time here
+  // made the beat pulse explode to infinity and blacked out the whole tunnel until the first beat landed.)
+  const sinceBeat = onsets.length && now >= onsets[lastOnsetIdx] ? now - onsets[lastOnsetIdx] : 1;
+  const pulse = Math.min(1.5, Math.exp(-sinceBeat * 7) * (0.5 + 0.5 * bass));
   // ---- wall rings (recycled around the ship)
   const base = st.s - BEHIND, twist = 0.05, wallLamps = mode === 'campaign' && campLevel === 4;
   for (let r = 0; r < NR; r++) {          // hot loop: no allocations, writes straight into the instance arrays
