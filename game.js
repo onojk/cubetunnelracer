@@ -342,7 +342,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, lives: mode === 'campaign' ? 3 : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, lives: mode === 'campaign' ? [5, 3, 1, 0][diff] : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -828,7 +828,7 @@ let introT = 0;
 function showIntro(song) {
   const col = mode === 'campaign' ? '#ff3df0' : mode === 'trial' ? '#ffd23d' : '#3dffd2';
   const big = mode === 'campaign' ? `LEVEL ${campLevel + 1}` : mode === 'trial' ? 'TIME TRIAL' : 'SURVIVE THE SONG';
-  const sub = mode === 'campaign' ? `of ${campLevels.length} · ${SCN_THEMES[sceneryTheme].name} · finish TOP 3` : 'finish TOP 3 to clear it';
+  const sub = mode === 'campaign' ? `of ${campLevels.length} · ${DIFFS[diff]} · ${SCN_THEMES[sceneryTheme].name} · finish TOP 3` : 'finish TOP 3 to clear it';
   introEl.innerHTML = `<div style="font-size:min(15vw,190px);line-height:1;color:#fff;text-shadow:${neon(col)}">${big}</div>`
     + `<div style="font-size:min(3.2vw,40px);margin-top:18px;color:#fff;text-shadow:${neon(col)}">${song.title}</div>`
     + `<div style="font-size:min(1.8vw,22px);margin-top:10px;color:${col};text-shadow:0 0 10px #000">${sub}</div>`;
@@ -1304,9 +1304,13 @@ let songs = [], sel = 0, state = 'menu', curSong = null, mode = qs.has('trial') 
 // Every level is a little harder: faster rivals that shoot more often.
 const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
 let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
-const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
-const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
-const easeL = () => mode === 'campaign' ? Math.max(0.35, 1 - campLevel / 8) : 1;   // eases out over the levels, never below 0.35 so every level stays winnable   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
+// difficulty class, picked on the campaign menu (L1 / R1): each has its own progress
+const DIFFS = ['EASY', 'MEDIUM', 'HARD', 'IMPOSSIBLE'], DIFF_COL = ['#7dff9a', '#3dd2ff', '#ffb43d', '#ff3d5a'];
+let diff = clamp(+(localStorage.getItem('ctr_diff') ?? 1), 0, 3);
+const campKey = () => diff === 1 ? 'ctr_camp' : 'ctr_camp_' + DIFFS[diff].toLowerCase();
+const campDone = () => +(localStorage.getItem(campKey()) || 0);   // how many levels you've cleared (in this class)
+const levelD = () => mode === 'campaign' ? campLevel + [0, 0, 1, 3][diff] : 0;          // difficulty step
+const easeL = () => { if (mode !== 'campaign') return 1; const b = Math.max(0.35, 1 - campLevel / 8); return [Math.min(1.15, Math.max(0.8, b + 0.3)), b, b * 0.45, 0][diff]; };   // eases out over the levels, never below 0.35 so every level stays winnable   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
@@ -1333,7 +1337,7 @@ function renderMenu() {
   $('mode').innerHTML = mode === 'trial' ? '◀ &nbsp;TIME TRIAL — race to the finish line&nbsp; ▶' : mode === 'campaign' ? '◀ &nbsp;CAMPAIGN — finish top 3 to pass each level&nbsp; ▶' : '◀ &nbsp;SURVIVE THE SONG&nbsp; ▶';
   if (mode === 'campaign') {             // the level list: cleared, next up, locked
     const done = campDone();
-    $('songs').innerHTML = campLevels.map((s, i) => {
+    $('songs').innerHTML = `<div class="song" style="text-align:center;font-weight:bold;color:${DIFF_COL[diff]};text-shadow:0 0 10px ${DIFF_COL[diff]}">◀ L1 &nbsp; DIFFICULTY: ${DIFFS[diff]} &nbsp; R1 ▶ <span class="al" style="color:#ccc">· ${['5 spare ships, gentle rivals', '3 spare ships', '1 spare ship, tougher rivals', 'no spare ships, no mercy'][diff]}</span></div>` + campLevels.map((s, i) => {
       const lock = i > done, tag = i < done ? '✓' : i === done ? '▶' : '🔒';
       return `<div class="song ${i === campLevel ? 'sel' : ''}" style="${lock ? 'opacity:.45' : ''}">${tag} &nbsp;LEVEL ${i + 1} — ${lock ? '???' : s.title} <span class="al">${lock ? '' : '· ' + SCN_THEMES[i % SCN_THEMES.length].name.toLowerCase() + ' scenery'}</span></div>`;
     }).join('') + `<div class="song" style="border-top:1px solid #ffffff33;opacity:.85">${done >= campLevels.length ? '★ GAME COMPLETE — every level cleared ★' : `cleared ${done} of ${campLevels.length} · finish in the top 3 to pass`}</div>`;
@@ -1561,7 +1565,7 @@ function campaignResult(complete, why) {
   const place = st.finishPos || st.pos, ord = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
   let msg;
   if (complete && st.brokeAt != null && place <= 3) {
-    const was = campDone(); if (campLevel + 1 > was) localStorage.setItem('ctr_camp', campLevel + 1);
+    const was = campDone(); if (campLevel + 1 > was) localStorage.setItem(campKey(), campLevel + 1);
     if (campLevel + 1 >= campLevels.length) msg = `★ YOU BEAT THE GAME ★ — level ${campLevel + 1} cleared in ${ord(place)} · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">every level cleared · START = play it again</span>`;
     else { msg = `LEVEL ${campLevel + 1} CLEARED — ${ord(place)} place · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">START = level ${campLevel + 2}: ${campLevels[campLevel + 1].title}</span>`; campLevel++; }
     fx('upgrade', 4, true);
@@ -1614,6 +1618,10 @@ function frameBody() {
     if (mode === 'campaign') {           // campaign menu: D-pad picks among the levels you've unlocked, START plays it
       const top = Math.min(campDone(), campLevels.length - 1);
       if (inp.up || inp.down) { campLevel = clamp(campLevel + (inp.up ? -1 : 1), 0, top); renderMenu(); }
+      if (inp.lb || inp.rb || inp.padY || inp.rnd) {   // L1 / R1 (or Y) pick the difficulty class
+        diff = (diff + (inp.lb ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff);
+        campLevel = Math.min(campDone(), campLevels.length - 1); $('msg').textContent = ''; renderMenu();
+      }
       if (inp.ok) startSong(campLevels[campLevel]);
       if (!st.s && st.s !== 0) resetState();
       st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
@@ -1698,7 +1706,7 @@ function frameBody() {
   $('score').textContent = Math.round(st.score).toLocaleString();
   $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
   raceAlert(now);
-  if (mode === 'campaign') $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass · ships ${'♦'.repeat(st.lives + (st.dead ? 0 : 1))}`;
+  if (mode === 'campaign') $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · ${DIFFS[diff]} · ships ${'♦'.repeat(st.lives + (st.dead ? 0 : 1))}`;
   $('pos').style.color = mode === 'campaign' ? (st.pos <= 3 ? '#7dff9a' : '#ff6a5a') : '';   // campaign: green while you'd pass
   $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS', 'QUAD PHASERS'][st.phaser];
   drawPops();
