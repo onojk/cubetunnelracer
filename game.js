@@ -342,7 +342,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, lives: mode === 'campaign' ? 3 : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -768,6 +768,14 @@ function step(inp, now, dt) {
   if (!st.dead && st.energy > 0 && easeL() > 0) st.energy = Math.min(100, st.energy + 1.2 * easeL() * dt);   // early levels: the ship slowly repairs itself
   if (qs.has('god')) st.energy = Math.max(st.energy, 12);
   if (st.energy <= 0 && !st.dead) { st.dead = true; st.deadAt = now; st.shake = 0.9; shipBurst(); fx('explode'); }
+  // campaign: 3 spare ships per race. Wrecked (or fell through the cage)? The ship is rebuilt where you are and you race
+  // on -- the rivals don't wait, so it costs you places, but a run isn't over on one mistake.
+  if (st.dead && st.lives > 0 && now - st.deadAt > 1.3 && st.brokeAt == null) {
+    st.lives--; st.dead = false; st.energy = 100; st.inv = 2.5; st.v = Math.max(st.v, 26);
+    if (st.fellOut && st.open) st.a = st.open.floorA;
+    st.fellOut = false; fx('upgrade', 1, false);
+    $('combo').textContent = st.lives ? `SHIP REBUILT — ${st.lives} SPARE${st.lives > 1 ? 'S' : ''} LEFT` : 'SHIP REBUILT — LAST SHIP!'; $('combo').style.opacity = 1; comboTimer = 2.2;
+  }
 }
 
 // ------------------------------------------------------------------ effects
@@ -1277,7 +1285,7 @@ const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
 let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
 const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
 const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
-const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 6) : 1;   // eases out over levels 1-7   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
+const easeL = () => mode === 'campaign' ? Math.max(0.35, 1 - campLevel / 8) : 1;   // eases out over the levels, never below 0.35 so every level stays winnable   // Survive / Time Trial play at the gentle level-1 setting   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
@@ -1440,7 +1448,7 @@ async function startSong(song) {
   $('menu').classList.add('hidden'); $('hud').classList.remove('hidden');
   $('song').textContent = song.title;
   const b = localStorage.getItem(bestKey());
-  if (mode === 'campaign') { $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass`; } else
+  if (mode === 'campaign') { $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass · ships ${'♦'.repeat(st.lives + (st.dead ? 0 : 1))}`; } else
   $('best').textContent = mode === 'trial' ? (b ? 'best ' + fmtT(+b) : 'no time yet') + ` · ${FINISH} m` : 'best ' + (b || 0);
   state = 'play';
   if (!FILM) showIntro(song);
@@ -1669,6 +1677,7 @@ function frameBody() {
   $('score').textContent = Math.round(st.score).toLocaleString();
   $('pos').textContent = `${st.pos}${['st', 'nd', 'rd'][st.pos - 1] || 'th'} / ${RIV_N + 1}`;
   raceAlert(now);
+  if (mode === 'campaign') $('best').textContent = `LEVEL ${campLevel + 1} / ${campLevels.length} · top 3 to pass · ships ${'♦'.repeat(st.lives + (st.dead ? 0 : 1))}`;
   $('pos').style.color = mode === 'campaign' ? (st.pos <= 3 ? '#7dff9a' : '#ff6a5a') : '';   // campaign: green while you'd pass
   $('gun').textContent = ['', 'SINGLE PHASER', 'DOUBLE PHASERS', 'TRIPLE PHASERS', 'QUAD PHASERS'][st.phaser];
   drawPops();
