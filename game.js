@@ -79,6 +79,8 @@ for (let i = 0; i < N_WALL; i++) aWall[i] = 1;
 const NEON_K = [0, 6, 12, 18, 24], RAIL = new Uint8Array(31);
 NEON_K.forEach(k => { RAIL[k] = 2; RAIL[(k + 1) % 31] = RAIL[(k + 1) % 31] || 1; RAIL[(k + 30) % 31] = RAIL[(k + 30) % 31] || 1; });
 for (let i = 0; i < N_WALL; i++) if (RAIL[i % 31] === 2) aWall[i] = 0;
+// sparse wall lamps (level 5): about 1 cube in 45 is a warm lamp, the cubes around it catch a little of its light
+const isLamp = (ri, k) => { const x = Math.sin(ri * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x) < 0.022; };
 const NEON_COL = [[0.2, 1.6, 2.4], [2.2, 0.3, 2.0], [0.3, 2.2, 0.9], [2.4, 1.1, 0.2], [1.1, 0.5, 2.6], [0.2, 2.2, 2.2], [2.4, 0.3, 0.6], [0.4, 1.0, 2.6]];
 const aMirror = new Float32Array(N_ALL);
 for (let i = 0; i < N_ALL; i++) { aTile[i] = Math.floor(Math.random() * ATLAS.tiles / 6); aTint.set([1, 1, 1], i * 3); }
@@ -984,7 +986,7 @@ function draw(now, dt) {
   const sinceBeat = onsets.length ? now - onsets[lastOnsetIdx] : 1;
   const pulse = Math.exp(-sinceBeat * 7) * (0.5 + 0.5 * bass);
   // ---- wall rings (recycled around the ship)
-  const base = st.s - BEHIND, twist = 0.05;
+  const base = st.s - BEHIND, twist = 0.05, wallLamps = mode === 'campaign' && campLevel === 4;
   for (let r = 0; r < NR; r++) {          // hot loop: no allocations, writes straight into the instance arrays
     const s = ((r * SP - base) % LEN + LEN) % LEN + base;
     const F = frame(s), C = F.C, T = F.T, N1 = F.N1, N2 = F.N2;
@@ -1024,6 +1026,12 @@ function draw(now, dt) {
         if (rl === 2) { aGlow[i] = (1.7 + 0.6 * pul) * Math.max(far, 0.35); aTint[i * 3] = nc[0]; aTint[i * 3 + 1] = nc[1]; aTint[i * 3 + 2] = nc[2]; }
         else { aGlow[i] = Math.max(aGlow[i], 0.45 * pul * far); aTint[i * 3] = 0.6 + 0.25 * nc[0]; aTint[i * 3 + 1] = 0.6 + 0.25 * nc[1]; aTint[i * 3 + 2] = 0.6 + 0.25 * nc[2]; }
       } else if (rl) { aTint[i * 3] = 1; aTint[i * 3 + 1] = 1; aTint[i * 3 + 2] = 1; }
+      if (wallLamps && !rl && !hz && !peel && !bar) {
+        const ri = Math.round(s / SP), flick = 0.85 + 0.15 * Math.sin(now * 3 + ri + k);
+        if (isLamp(ri, k)) { aGlow[i] = 3.0 * flick * Math.max(far, 0.5); aTint[i * 3] = 3.0; aTint[i * 3 + 1] = 1.9; aTint[i * 3 + 2] = 0.6; aMirror[i] = 0; continue; }
+        if (isLamp(ri + 1, k) || isLamp(ri - 1, k) || isLamp(ri, (k + 1) % NA) || isLamp(ri, (k + NA - 1) % NA)) {
+          aGlow[i] = Math.max(aGlow[i], 0.7 * flick * far); aTint[i * 3] = 1.7; aTint[i * 3 + 1] = 1.15; aTint[i * 3 + 2] = 0.75; aMirror[i] = 0; continue; }
+      }
       if (hz) {                            // hazard: flashing orange edge bars, glowing red stubs
         const fl = Math.floor(now * 6 + s * 0.2) % 2;
         aGlow[i] = hz === 2 ? 2.2 : (fl ? 2.4 : 1.0);
