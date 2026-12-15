@@ -812,10 +812,14 @@ function say(text) {     // spoken announcer (the browser's built-in voice), qui
 }
 let okLock = 0, finalMinOn = false, finalWasTop3 = null, finalWarnT = -9;
 function finishHTML(p, good) {
-  const col = good ? '#3dff6a' : '#ff3d3d';
+  // the level you just raced (campLevel moves on to the next one the moment you clear it, so remember it at the finish)
+  const col = good ? '#3dff6a' : '#ff3d3d', L = st.finishLevel != null ? st.finishLevel : campLevel, last = L + 1 >= campLevels.length;
+  const sub = mode === 'trial' ? '' : !good ? 'NOT TOP 3 — TRY AGAIN'
+    : mode !== 'campaign' ? 'TOP 3 — CLEARED!'
+    : `LEVEL ${L + 1} CLEARED!<div style="font-size:min(2.4vw,28px);margin-top:6px;color:#ffe46b;text-shadow:${neon('#ffb000')}">${last ? '★ GAME COMPLETE ★' : `LEVEL ${L + 2} UNLOCKED`}</div>`;
   return `<div style="font-size:min(4vw,48px);text-shadow:${neon(col)}">YOU FINISHED</div>`
     + `<div style="font-size:min(17vw,210px);line-height:1;text-shadow:${neon(col)}">${ORD(p)}</div>`
-    + (mode === 'trial' ? '' : `<div style="font-size:min(3vw,36px);margin-top:8px;text-shadow:${neon(col)}">${good ? (mode === 'campaign' ? `LEVEL ${campLevel + 1} CLEARED!` : 'TOP 3 — CLEARED!') : 'NOT TOP 3 — TRY AGAIN'}</div>`);
+    + (sub ? `<div style="font-size:min(3vw,36px);margin-top:8px;text-shadow:${neon(col)}">${sub}</div>` : '');
 }
 function raceAlert(now) {
   stepIntro();
@@ -1473,7 +1477,7 @@ function finish(complete, why) {
   if (REC) saveReplay(complete, why);
   state = 'over';
   if (complete && st.brokeAt == null && mode !== 'trial' && !st.dead) {   // song ran out before you reached the end wall: your place right now counts
-    st.brokeAt = -1; st.finishPos = st.pos;
+    st.brokeAt = -1; st.finishPos = st.pos; st.finishLevel = campLevel;
     fx(st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${st.pos <= 3 ? '. Top three!' : '. Not top three.'}`);
     const p = st.pos; banner.innerHTML = finishHTML(p, p <= 3); banner.style.color = '#fff';
   }
@@ -1635,7 +1639,7 @@ function frameBody() {
   // survive mode: the end of the song is the end of the tunnel
   if (mode !== 'trial' && FINISH > 1e8 && songEnd - now < 2.6 && state === 'play' && !st.dead && !pendingSwitch && !switching) FINISH = Math.round(st.s + st.v * Math.max(0.8, songEnd - now));
   if (state === 'play' && st.s >= FINISH && st.brokeAt == null && !st.dead) {
-    st.brokeAt = now; st.finishT = now; st.finishPos = st.pos; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
+    st.brokeAt = now; st.finishT = now; st.finishPos = st.pos; st.finishLevel = campLevel; st.inv = 9; st.shake = 1.0; st.flash = 0.25; fx('breakThrough');
     fx(mode === 'trial' || st.pos <= 3 ? 'podium' : 'missed'); say(`You finished ${ORD_WORD[st.pos]}${mode !== 'trial' ? (st.pos <= 3 ? '. Top three!' : '. Not top three.') : ''}`);
     burst(tubePoint(frame(st.s), st.a, SHIP_R), 30, 14);
     $('combo').textContent = 'BREAK THROUGH!'; $('combo').style.opacity = 1; comboTimer = 1.6;
