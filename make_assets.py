@@ -28,5 +28,10 @@ for album in sorted(os.listdir(MUS)):
             if len(title) > 5 and title[:2].isdigit() and title[2:5] == ' - ': title = title[5:]
             songs.append({'album': album, 'title': title, 'inst': (scan.get(album) or {}).get('instrumental'),
                           'path': 'music/' + urllib.parse.quote(album) + '/' + urllib.parse.quote(f)})
+# real names (DistroKid titles, named math-music takes) from name_songs.py, kept across rescans
+try:
+    names = json.load(open(os.path.join(HERE, 'song_names.json')))
+    for s in songs: s.update(names.get(s['album'] + '|' + s['title'], {}))
+except FileNotFoundError: pass
 json.dump(songs, open(os.path.join(HERE, 'songs.json'), 'w'))
 print(f"atlas ok ({meta['cubes'] * 6} tiles), {len(songs)} songs, {sum(1 for x in songs if x['inst'])} instrumental")

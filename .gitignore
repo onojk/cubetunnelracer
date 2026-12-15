@@ -9,3 +9,4 @@ recordings/
 intro_av.mp4
 replays/
 intro_pu_av.mp4
+__pycache__/
