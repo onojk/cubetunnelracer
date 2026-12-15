@@ -6,3 +6,4 @@ assetsroot/
 build/
 app/build/
 .gradle/
+admob.properties

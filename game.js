@@ -342,7 +342,7 @@ function makePlan(seed) {
 const st = {};
 function resetState() {
   Object.assign(st, { s: 0, v: 20, a: -Math.PI / 2, w: 0, camA: -Math.PI / 2, energy: 100, score: 0, combo: 1, comboT: 0,
-    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, finalSaid: false, lives: mode === 'campaign' ? [5, 3, 1, 0][diff] : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
+    lastPick: 0, inv: 0, pitchV: 0, hitAt: -9, turbo: 100, turboLock: false, heat: 0, burnPow: 1, phaser: 1, open: null, fellOut: false, finalSaid: false, lives: mode === 'campaign' ? [5, 3, 1, 0][diff] + adBonusTake() : 0, finishPos: 0, eshots: [], shots: [], plasma: 100, gunCd: 0, gunLock: false, lastShot: -9, pos: 1, bumpT: 0, lights: false, dark: 0, brokeAt: null, shake: 0, flash: 0, dashT: 0, dashDir: 0, dashCd: 0, boosting: false, over: false, dead: false,
     pickups: 0, hits: 0, fov: 72, inPit: false, burnPts: 0, deadAt: 0, finishT: null, lampLvl: 0, att: Array(SHIP_N).fill(true), reat: Array(SHIP_N).fill(null) });
   pits.length = 0; beams.length = 0; beacons.length = 0; resetRivals();
   obstacles.length = 0; pickups.length = 0; obsFree = [...Array(OBS_MAX).keys()];
@@ -1035,6 +1035,7 @@ const OPT_ITEMS = [
   { name: 'MIRROR BLOCKS', get: () => MIRRORS ? 'ON' : 'OFF', step: () => { MIRRORS = !MIRRORS; localStorage.setItem('ctr_mirrors', MIRRORS ? 'on' : 'off'); } },
   { name: 'SHOW FPS', get: () => OPT.fps ? 'ON' : 'OFF', step: () => { OPT.fps = OPT.fps ? 0 : 1; } },
   { name: 'CAMPAIGN DIFFICULTY', get: () => DIFFS[diff], step: d => { diff = (diff + (d < 0 ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff); campLevel = Math.min(campDone(), campLevels.length - 1); } },
+  ...(window.CTRAds && window.CTRAds.privacyRequired && window.CTRAds.privacyRequired() ? [{ name: 'AD PRIVACY CHOICES', get: () => '', step: () => { try { window.CTRAds.privacyOptions(); } catch (e) {} }, press: true }] : []),
   { name: 'RESET TO DEFAULTS', get: () => '', step: () => { Object.assign(OPT, OPT_DEF); WALL = 0.5; mat.uniforms.uWall.value = WALL; localStorage.setItem('ctr_wall', WALL); }, press: true },
   { name: 'BACK', get: () => '', step: () => closeOpts(), press: true },
 ];
@@ -1844,6 +1845,7 @@ function finish(complete, why) {
   okLock = perfNow() + 3.5;            // ignore A / START for 3 s so a held boost or fire can't skip the results
   if (st.brokeAt != null) { banner.style.top = '20%'; banner.style.zIndex = 60; banner.style.opacity = 1; } else banner.style.opacity = 0;
   if (mode === 'campaign') { campaignResult(complete, why); return; }
+  adsRaceDone();
   const place = st.finishPos || st.pos, passed = complete && st.brokeAt != null && (mode === 'trial' || place <= 3);   // top 3 to move on, in every mode
   if (passed) { const i = songs.indexOf(curSong); if (i >= 0) sel = (i + 1) % songs.length; }
   if (srcNode && (!complete || mode === 'trial')) try { srcNode.stop(); } catch (e) {}
@@ -1874,7 +1876,30 @@ function finish(complete, why) {
   $('msg').innerHTML = win + `${complete ? 'TRACK COMPLETE' : 'OUT OF ENERGY'} — score ${sc} (best ${best}) · ${st.pickups} cubes · ${st.hits} hits` + tail;
   if (sc > 0 && lbQualifies(sc)) startEntry(sc); else showBoard();
 }
+function adBonusTake() { const b = typeof adBonus === 'number' && state === 'loading' ? adBonus : 0; if (b) adBonus = 0; return b; }
+// ---- ADS (only in the Android app, which provides window.CTRAds; the browser version has none)
+// · a full-screen ad between races now and then: never mid-race, not before your 3rd finished race, at most one
+//   every 3 races and 4 minutes, and only once the results have been shown and the menu is back
+// · a rewarded ad you choose: after failing a campaign level, watch one for +2 spare ships on the retry
+const ADS = window.CTRAds || null;
+var adRaces = 0, adLastT = Date.now(), adBonus = 0;   // var: resetState may read adBonus before this line runs
+function adsRaceDone() { adRaces++; }
+function maybeInterstitial() {
+  if (!ADS || adRaces < 3 || Date.now() - adLastT < 240000) return;
+  try { if (ADS.showInterstitial()) { adRaces = 0; adLastT = Date.now(); } } catch (e) {}
+}
+const rewardedReady = () => { try { return !!(ADS && ADS.rewardedReady()); } catch (e) { return false; } };
+function offerRewarded() {
+  if (!rewardedReady() || adBonus) return '';
+  return `<br><span id="adBtn" style="display:inline-block;margin-top:10px;padding:8px 16px;border:2px solid #ffd23d;border-radius:8px;color:#ffd23d;font-size:16px;text-shadow:0 0 8px #ffd23d;pointer-events:auto;cursor:pointer">▶ WATCH AN AD: +2 SPARE SHIPS ON YOUR RETRY <span style="opacity:.7">(X)</span></span>`;
+}
+function watchRewarded() { if (rewardedReady()) try { ADS.showRewarded(); } catch (e) {} }
+window.onAdReward = () => { adBonus = 2; fx('upgrade', 4, true); say('Two extra ships on your next try.'); const b = $('adBtn'); if (b) b.outerHTML = '<br><span style="color:#7dff9a;font-size:16px">+2 SPARE SHIPS READY — START = try again</span>'; };
+window.onAdOpen = () => { if (actx && actx.state === 'running') actx.suspend(); };
+window.onAdClosed = () => { if (actx && state === 'play') actx.resume(); };
+document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('#adBtn')) watchRewarded(); });
 function campaignResult(complete, why) {
+  adsRaceDone();
   if (srcNode) try { srcNode.stop(); } catch (e) {}
   $('menu').classList.remove('hidden');
   const place = st.finishPos || st.pos, ord = (p) => `${p}${['st', 'nd', 'rd'][p - 1] || 'th'}`;
@@ -1893,8 +1918,8 @@ function campaignResult(complete, why) {
     if (campLevel + 1 >= campLevels.length) msg = `★ YOU BEAT THE GAME ★ — level ${campLevel + 1} cleared in ${ord(place)} · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">every level cleared · START = play it again</span>`;
     else { msg = `LEVEL ${campLevel + 1} CLEARED — ${ord(place)} place · score ${Math.round(st.score).toLocaleString()}<br><span style="font-size:14px;opacity:.8">START = level ${campLevel + 2}: ${campLevels[campLevel + 1].title}</span>`; campLevel++; }
     fx('upgrade', 4, true);
-  } else if (complete && st.brokeAt != null) msg = `FINISHED ${ord(place)} — you need the top 3 to pass level ${campLevel + 1}<br><span style="font-size:14px;opacity:.8">START = try again</span>`;
-  else msg = `${why || 'OUT OF ENERGY'} — level ${campLevel + 1} not cleared<br><span style="font-size:14px;opacity:.8">START = try again</span>`;
+  } else if (complete && st.brokeAt != null) msg = `FINISHED ${ord(place)} — you need the top 3 to pass level ${campLevel + 1}<br><span style="font-size:14px;opacity:.8">START = try again</span>` + offerRewarded();
+  else msg = `${why || 'OUT OF ENERGY'} — level ${campLevel + 1} not cleared<br><span style="font-size:14px;opacity:.8">START = try again</span>` + offerRewarded();
   renderMenu(); $('msg').innerHTML = msg;
 }
 function showBoard() {
@@ -1964,7 +1989,7 @@ function frameBody() {
   if ((state === 'menu' || state === 'over') && (inp.opts || inp.back) && !okLock && state !== 'entry') { $('menu').classList.add('hidden'); openMain(); return; }
   if (okLock && state !== 'play') {     // results moment: the big neon result alone over the tunnel, then the menu comes back
     if (perfNow() < okLock) { $('menu').classList.add('hidden'); }
-    else { $('menu').classList.remove('hidden'); banner.style.opacity = 0; okLock = 0; }
+    else { $('menu').classList.remove('hidden'); banner.style.opacity = 0; okLock = 0; maybeInterstitial(); }
   }
   if ((state === 'menu' || state === 'over') && perfNow() < okLock) inp.ok = false;
   if ((state === 'menu' || state === 'over') && (inp.setup || (inp.padName && !inp.padStd && !BIND))) { startSetup(); return; }
@@ -1980,6 +2005,7 @@ function frameBody() {
         diff = (diff + (inp.lb ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff);
         campLevel = Math.min(campDone(), campLevels.length - 1); $('msg').textContent = ''; renderMenu();
       }
+      if (inp.padX && $('adBtn')) watchRewarded();   // X = watch the rewarded ad that's on offer
       if (inp.ok) startSong(campLevels[campLevel]);
       if (!st.s && st.s !== 0) resetState();
       st.v = 26; st.s += st.v * dt; st.a = wrap(st.a + dt * 0.25); st.camA = st.a; st.dead = state === 'over' && st.dead;
