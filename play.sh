@@ -10,6 +10,9 @@ if ! ss -ltn | grep -q ":$PORT "; then
 fi
 PADMOUSE="$HOME/padmouse/padmouse.py"; HAD_PADMOUSE=0
 if pgrep -f "$PADMOUSE" >/dev/null; then HAD_PADMOUSE=1; pkill -f "$PADMOUSE"; fi
+# always run the newest game files: close a game window left open from an earlier launch and drop Chrome's cached copies
+pkill -f "user-data-dir=$HOME/.cache/cubetunnelracer-chrome" 2>/dev/null && sleep 1
+rm -rf "$HOME/.cache/cubetunnelracer-chrome/Default/Cache" "$HOME/.cache/cubetunnelracer-chrome/Default/Code Cache" 2>/dev/null
 CHROME=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser)
 if [ "$1" = "rec" ]; then
   # ./play.sh rec -- record a video while you play: the game runs in a 1920x1080 window (half the pixels of full screen,
