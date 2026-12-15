@@ -1885,7 +1885,8 @@ const ADS = window.CTRAds || null;
 var adRaces = 0, adLastT = Date.now(), adBonus = 0;   // var: resetState may read adBonus before this line runs
 function adsRaceDone() { adRaces++; }
 function maybeInterstitial() {
-  if (!ADS || adRaces < 3 || Date.now() - adLastT < 240000) return;
+  const test = (() => { try { return !!(ADS && ADS.isTestBuild && ADS.isTestBuild()); } catch (e) { return false; } })();   // test builds: an ad after every race
+  if (!ADS || adRaces < (test ? 1 : 3) || Date.now() - adLastT < (test ? 0 : 240000)) return;
   try { if (ADS.showInterstitial()) { adRaces = 0; adLastT = Date.now(); } } catch (e) {}
 }
 const rewardedReady = () => { try { return !!(ADS && ADS.rewardedReady()); } catch (e) { return false; } };

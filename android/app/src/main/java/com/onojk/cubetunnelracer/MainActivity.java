@@ -140,6 +140,7 @@ public class MainActivity extends Activity {
             interstitial = null; ui.post(() -> ad.show(MainActivity.this)); return true;
         }
         @JavascriptInterface public boolean rewardedReady() { return rewarded != null; }
+        @JavascriptInterface public boolean isTestBuild() { return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0; }
         @JavascriptInterface public void showRewarded() {
             RewardedAd ad = rewarded; if (ad == null) return;
             rewarded = null; ui.post(() -> ad.show(MainActivity.this, item -> js("onAdReward")));
