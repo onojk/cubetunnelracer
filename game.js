@@ -1629,7 +1629,7 @@ if (!songs.length) { allSongs = songs = [{ album: 'test', title: 'synthetic beat
 { const i = songs.findIndex(s => /Photon Dance/.test(s.title)); if (i >= 0) sel = i; }
 { // the campaign's songs: the same 8 for everyone with this music library (picked by a fixed hash), never two from one album
   const hs = (t) => { let h = 2166136261; for (const ch of t) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0; return h; };
-  const pool = songs.filter(s => s.path).slice().sort((a, b) => hs('ctr' + (a.orig || a.path)) - hs('ctr' + (b.orig || b.path)))   // .orig = the laptop path, so the phone build picks the same 8, seen = new Set();
+  const pool = songs.filter(s => s.path).slice().sort((a, b) => hs('ctr' + (a.orig || a.path)) - hs('ctr' + (b.orig || b.path))), seen = new Set();   // .orig = the laptop path, so the phone build picks the same 8
   for (const s of pool) { if (campLevels.length >= CAMP_N) break; if (seen.has(s.album)) continue; seen.add(s.album); campLevels.push(s); }
   if (!campLevels.length) campLevels = songs.slice(0, CAMP_N);
   campLevel = Math.min(campDone(), campLevels.length - 1);
