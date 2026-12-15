@@ -1878,15 +1878,15 @@ function finish(complete, why) {
 }
 function adBonusTake() { const b = typeof adBonus === 'number' && state === 'loading' ? adBonus : 0; if (b) adBonus = 0; return b; }
 // ---- ADS (only in the Android app, which provides window.CTRAds; the browser version has none)
-// · a full-screen ad between races now and then: never mid-race, not before your 3rd finished race, at most one
-//   every 3 races and 4 minutes, and only once the results have been shown and the menu is back
+// · a full-screen ad between races: never mid-race, after every finished race from the first one (at most one
+//   per 90 s), and only once the results have been shown and the menu is back
 // · a rewarded ad you choose: after failing a campaign level, watch one for +2 spare ships on the retry
 const ADS = window.CTRAds || null;
 var adRaces = 0, adLastT = Date.now(), adBonus = 0;   // var: resetState may read adBonus before this line runs
 function adsRaceDone() { adRaces++; }
 function maybeInterstitial() {
   const test = (() => { try { return !!(ADS && ADS.isTestBuild && ADS.isTestBuild()); } catch (e) { return false; } })();   // test builds: an ad after every race
-  if (!ADS || adRaces < (test ? 1 : 3) || Date.now() - adLastT < (test ? 0 : 240000)) return;
+  if (!ADS || adRaces < 1 || Date.now() - adLastT < (test ? 0 : 90000)) return;   // release: after every race, at most one per 90 s
   try { if (ADS.showInterstitial()) { adRaces = 0; adLastT = Date.now(); } } catch (e) {}
 }
 const rewardedReady = () => { try { return !!(ADS && ADS.rewardedReady()); } catch (e) { return false; } };
