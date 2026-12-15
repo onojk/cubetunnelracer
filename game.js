@@ -1049,7 +1049,15 @@ const MAIN_ITEMS = [
   { name: 'TIME TRIAL', sub: 'WIN: reach the finish under par time · faster = silver / gold medal', go: () => pickMode('trial') },
   { name: 'DIFFICULTY', get: () => DIFFS[diff], step: d => { diff = (diff + (d < 0 ? 3 : 1)) % 4; localStorage.setItem('ctr_diff', diff); campLevel = Math.min(campDone(), campLevels.length - 1); } },
   { name: 'OPTIONS', sub: 'brightness, volume, voice, shake…', go: () => { screen = 'opts'; optSel = 0; renderOpts(); } },
+  ...(window.CTRAds && window.CTRAds.buyRemoveAds ? [{   // one-time Google Play purchase (Android app only)
+    get name() { return adsGone() ? 'ADS REMOVED ✓' : 'REMOVE ADS'; },
+    get sub() { if (adsGone()) return 'thank you for supporting the game!'; const p = (() => { try { return window.CTRAds.removeAdsPrice(); } catch (e) { return ''; } })();
+      return `${p || '$3.99'} one-time · no banner, no ads between races (the optional bonus-ship ad stays)`; },
+    go: () => { if (adsGone()) { say('Ads are already removed. Thank you!'); return; } try { window.CTRAds.buyRemoveAds(); } catch (e) {} } }] : []),
 ];
+function adsGone() { try { return !!(window.CTRAds && window.CTRAds.adsRemoved && window.CTRAds.adsRemoved()); } catch (e) { return false; } }
+window.onAdsRemoved = () => { fx('podium'); say('Ads removed. Thank you for supporting the game!'); if (optsOpen && screen === 'main') renderOpts(); };
+window.onStoreReady = () => { if (optsOpen && screen === 'main') renderOpts(); };
 function pickMode(m) { mode = m; localStorage.setItem('ctr_mode', mode); screen = null; optsOpen = false; optsEl.style.display = 'none'; saveOpts(); applyOpts(); $('msg').textContent = ''; $('menu').classList.remove('hidden'); renderMenu(); }
 function openMain() { screen = 'main'; optsOpen = true; mainSel = Math.max(0, ['campaign', 'song', 'trial'].indexOf(mode)); optsEl.style.display = 'flex'; renderOpts(); }
 function renderMain() {
@@ -1886,7 +1894,7 @@ var adRaces = 0, adLastT = Date.now(), adBonus = 0;   // var: resetState may rea
 function adsRaceDone() { adRaces++; }
 function maybeInterstitial() {
   const test = (() => { try { return !!(ADS && ADS.isTestBuild && ADS.isTestBuild()); } catch (e) { return false; } })();   // test builds: an ad after every race
-  if (!ADS || adRaces < 1 || Date.now() - adLastT < (test ? 0 : 90000)) return;   // release: after every race, at most one per 90 s
+  if (!ADS || adsGone() || adRaces < 1 || Date.now() - adLastT < (test ? 0 : 90000)) return;   // release: after every race, at most one per 90 s
   try { if (ADS.showInterstitial()) { adRaces = 0; adLastT = Date.now(); } } catch (e) {}
 }
 const rewardedReady = () => { try { return !!(ADS && ADS.rewardedReady()); } catch (e) { return false; } };
@@ -1897,7 +1905,7 @@ function offerRewarded() {
 // small banner along the bottom of the title menu and the pause screen only (never during a race)
 let bannerOn = false;
 function updateBanner() {
-  const want = !!ADS && optsOpen && (screen === 'main' || screen === 'pause');
+  const want = !!ADS && !adsGone() && optsOpen && (screen === 'main' || screen === 'pause');
   if (want === bannerOn) return;
   bannerOn = want; optsEl.style.paddingBottom = want ? '58px' : '';
   try { ADS.banner && ADS.banner(want); } catch (e) {}

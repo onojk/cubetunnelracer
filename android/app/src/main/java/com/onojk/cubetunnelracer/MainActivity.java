@@ -32,13 +32,25 @@ import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+import com.android.billingclient.api.AcknowledgePurchaseParams;
+import com.android.billingclient.api.BillingClient;
+import com.android.billingclient.api.BillingClientStateListener;
+import com.android.billingclient.api.BillingFlowParams;
+import com.android.billingclient.api.BillingResult;
+import com.android.billingclient.api.PendingPurchasesParams;
+import com.android.billingclient.api.ProductDetails;
+import com.android.billingclient.api.Purchase;
+import com.android.billingclient.api.QueryProductDetailsParams;
+import com.android.billingclient.api.QueryPurchasesParams;
 import com.google.android.ump.ConsentInformation;
 import com.google.android.ump.ConsentRequestParameters;
 import com.google.android.ump.UserMessagingPlatform;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -56,6 +68,14 @@ public class MainActivity extends Activity {
     private volatile InterstitialAd interstitial;
     private volatile RewardedAd rewarded;
     private AdView banner;                    // small banner: title menu + pause screen only
+
+    // ---- "Remove Ads": one-time in-app product, id remove_ads ($3.99 in Play Console). Owning it switches off the
+    //      banner and the between-race ads for good (the optional bonus-ship rewarded ad stays, it's the player's choice).
+    private static final String REMOVE_ADS = "remove_ads";
+    private BillingClient billing;
+    private volatile boolean adsRemoved;
+    private volatile ProductDetails removeAdsProduct;
+    private volatile String removeAdsPrice = "";
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -100,7 +120,53 @@ public class MainActivity extends Activity {
         setContentView(root);
         hideBars();
         if (b != null) web.restoreState(b); else web.loadUrl(START);
+        adsRemoved = getSharedPreferences("ctr", MODE_PRIVATE).getBoolean("adsRemoved", false);
+        setupBilling();
         startConsent();
+    }
+
+    private void setupBilling() {
+        billing = BillingClient.newBuilder(this)
+            .setListener((r, purchases) -> { if (r.getResponseCode() == BillingClient.BillingResponseCode.OK && purchases != null) for (Purchase pu : purchases) handlePurchase(pu); })
+            .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
+            .enableAutoServiceReconnection()
+            .build();
+        billing.startConnection(new BillingClientStateListener() {
+            @Override public void onBillingSetupFinished(@NonNull BillingResult r) {
+                if (r.getResponseCode() != BillingClient.BillingResponseCode.OK) return;
+                // restore: owned purchases come back on every launch and every reinstall
+                billing.queryPurchasesAsync(QueryPurchasesParams.newBuilder().setProductType(BillingClient.ProductType.INAPP).build(), (r2, list) -> {
+                    if (r2.getResponseCode() != BillingClient.BillingResponseCode.OK) return;
+                    boolean owned = false;
+                    for (Purchase pu : list) if (pu.getProducts().contains(REMOVE_ADS) && pu.getPurchaseState() == Purchase.PurchaseState.PURCHASED) { owned = true; handlePurchase(pu); }
+                    if (!owned && adsRemoved) setAdsRemoved(false);     // refunded
+                });
+                QueryProductDetailsParams q = QueryProductDetailsParams.newBuilder().setProductList(Collections.singletonList(
+                    QueryProductDetailsParams.Product.newBuilder().setProductId(REMOVE_ADS).setProductType(BillingClient.ProductType.INAPP).build())).build();
+                billing.queryProductDetailsAsync(q, (r3, res) -> {
+                    List<ProductDetails> l = res.getProductDetailsList();
+                    if (l == null || l.isEmpty()) return;
+                    removeAdsProduct = l.get(0);
+                    ProductDetails.OneTimePurchaseOfferDetails o = removeAdsProduct.getOneTimePurchaseOfferDetails();
+                    if (o != null) removeAdsPrice = o.getFormattedPrice();
+                    js("onStoreReady");
+                });
+            }
+            @Override public void onBillingServiceDisconnected() { }
+        });
+    }
+
+    private void handlePurchase(Purchase pu) {
+        if (!pu.getProducts().contains(REMOVE_ADS) || pu.getPurchaseState() != Purchase.PurchaseState.PURCHASED) return;
+        if (!pu.isAcknowledged())          // unacknowledged purchases are refunded by Google after 3 days
+            billing.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder().setPurchaseToken(pu.getPurchaseToken()).build(), r -> { });
+        if (!adsRemoved) { setAdsRemoved(true); js("onAdsRemoved"); }
+    }
+
+    private void setAdsRemoved(boolean b) {
+        adsRemoved = b;
+        getSharedPreferences("ctr", MODE_PRIVATE).edit().putBoolean("adsRemoved", b).apply();
+        if (b) { interstitial = null; ui.post(() -> banner.setVisibility(View.GONE)); }
     }
 
     private void startConsent() {
@@ -149,11 +215,19 @@ public class MainActivity extends Activity {
     /** What the game (game.js) can call as window.CTRAds.* */
     private class AdsBridge {
         @JavascriptInterface public boolean showInterstitial() {
-            InterstitialAd ad = interstitial; if (ad == null) return false;
+            InterstitialAd ad = interstitial; if (ad == null || adsRemoved) return false;
             interstitial = null; ui.post(() -> ad.show(MainActivity.this)); return true;
         }
         @JavascriptInterface public boolean rewardedReady() { return rewarded != null; }
-        @JavascriptInterface public void banner(boolean show) { ui.post(() -> banner.setVisibility(show && adsStarted.get() ? View.VISIBLE : View.GONE)); }
+        @JavascriptInterface public boolean adsRemoved() { return adsRemoved; }
+        @JavascriptInterface public String removeAdsPrice() { return removeAdsPrice; }
+        @JavascriptInterface public void buyRemoveAds() {
+            ProductDetails pd = removeAdsProduct;
+            if (pd == null) { ui.post(() -> web.evaluateJavascript("window.say&&say('The store is not available right now.')", null)); return; }
+            ui.post(() -> billing.launchBillingFlow(MainActivity.this, BillingFlowParams.newBuilder().setProductDetailsParamsList(Collections.singletonList(
+                BillingFlowParams.ProductDetailsParams.newBuilder().setProductDetails(pd).build())).build()));
+        }
+        @JavascriptInterface public void banner(boolean show) { ui.post(() -> banner.setVisibility(show && !adsRemoved && adsStarted.get() ? View.VISIBLE : View.GONE)); }
         @JavascriptInterface public boolean isTestBuild() { return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0; }
         @JavascriptInterface public void showRewarded() {
             RewardedAd ad = rewarded; if (ad == null) return;
@@ -202,5 +276,5 @@ public class MainActivity extends Activity {
     @Override protected void onPause() { super.onPause(); web.onPause(); if (banner != null) banner.pause(); }      // the game pauses itself when hidden
     @Override protected void onResume() { super.onResume(); web.onResume(); if (banner != null) banner.resume(); hideBars(); }
     @Override protected void onSaveInstanceState(Bundle o) { super.onSaveInstanceState(o); web.saveState(o); }
-    @Override protected void onDestroy() { if (banner != null) banner.destroy(); web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (banner != null) banner.destroy(); if (billing != null) billing.endConnection(); web.destroy(); super.onDestroy(); }
 }

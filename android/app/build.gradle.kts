@@ -21,7 +21,7 @@ android {
         applicationId = "com.onojk.cubetunnelracer"
         minSdk = 29                 // Android 10+: WebGL 2, Web Audio and the Gamepad API all work in the system WebView
         targetSdk = 36              // Google Play requires API 36 for new apps
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0"
     }
     buildFeatures { resValues = true }
@@ -58,4 +58,5 @@ android {
 dependencies {
     implementation("com.google.android.gms:play-services-ads:25.4.0")
     implementation("com.google.android.ump:user-messaging-platform:3.2.0")
+    implementation("com.android.billingclient:billing:8.0.0")
 }
