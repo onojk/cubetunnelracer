@@ -305,12 +305,14 @@ function makePlan(seed) {
   }
   // beacon buoys: blue every ~16 s (+1 gun), one rare gold (+2); placed off the safe line next to an obstacle
   const obsEv = ev.filter(e => e.type === 'obs');
-  let lastB = 8; const goldT = songDur * (0.4 + rnd() * 0.3); let goldDone = false;
+  // early campaign levels: signs every ~7 s instead of ~16, every third one gold, and parked right beside the safe line
+  const ez = easeL(), gap = lerp(16, 7, ez), off = lerp(0.7, 0.32, ez), offR = lerp(0.5, 0.25, ez);
+  let lastB = lerp(8, 4, ez); const goldT = songDur * (0.4 + rnd() * 0.3); let goldDone = false, nB = 0;
   for (const o of obsEv) {
-    const isGold = !goldDone && o.t > goldT;
-    if (!isGold && o.t - lastB < 16) continue;
-    lastB = o.t; if (isGold) goldDone = true;
-    ev.push({ t: o.t + 0.35, type: 'beacon', gold: isGold, a: wrap(o.safe + (rnd() < 0.5 ? -1 : 1) * (0.7 + rnd() * 0.5)) });
+    const isGold = (!goldDone && o.t > goldT) || (ez > 0.5 && nB % 3 === 2 && o.t - lastB >= gap);
+    if (!isGold && o.t - lastB < gap) continue;
+    lastB = o.t; if (isGold && o.t > goldT) goldDone = true; nB++;
+    ev.push({ t: o.t + 0.35, type: 'beacon', gold: isGold, a: wrap(o.safe + (rnd() < 0.5 ? -1 : 1) * (off + rnd() * offR)) });
   }
   // pit stops: every ~35-55 s, in the calmest stretch available; clear obstacles and pickups out of them
   const PIT_DUR = 3.2; let lastPit = 0; const pitsT = [];
@@ -513,10 +515,10 @@ function resetRivals() {
 // Aim is a little off on purpose, and you can see every bolt coming. A hit costs energy and one gun level.
 function rivalGun(r, now, dt) {
   r.gunCd = (r.gunCd == null ? 1 + simRand() * 2 : r.gunCd) - dt;
-  if (r.gunCd > 0 || st.dead || st.brokeAt != null || state !== 'play' || st.s < 260) return;   // no shooting off the start line
+  if (r.gunCd > 0 || st.dead || st.brokeAt != null || state !== 'play' || st.s < 260 + 500 * easeL()) return;   // no shooting off the start line
   const gap = r.s - st.s, da = Math.abs(wrap(r.a - st.a));
   if (gap < -55 || gap > 85 || Math.abs(gap) < 4 || da > 0.7) { r.gunCd = 0.25; return; }
-  const rate = (r.kind === 'contender' ? 0.7 : 0.22) * (1 + 0.2 * levelD());
+  const rate = (r.kind === 'contender' ? 0.7 : 0.22) * (1 + 0.2 * levelD()) * (1 - 0.55 * easeL());
   r.gunCd = (1.5 + simRand() * 1.6) / rate;
   if (st.eshots.length >= ESHOT_MAX) return;
   st.eshots.push({ s: r.s + (gap > 0 ? -1.6 : 1.6), a: wrap(st.a + (simRand() - 0.5) * 0.3), v: gap > 0 ? r.v - 75 : r.v + 95, t0: now, from: r.i });
@@ -528,7 +530,7 @@ function stepEnemyShots(now, dt) {
     if (now - sh.t0 > 3 || Math.abs(rel1) > 220) { sh.dead = true; continue; }
     if ((rel0 > 0) !== (rel1 > 0) || Math.abs(rel1) < 0.8) {        // crossed your position this tick
       if (Math.abs(wrap(sh.a - st.a)) < 0.14 && st.inv === 0 && !st.dead) {
-        sh.dead = true; st.energy -= 8; st.hitAt = now; st.shake = Math.max(st.shake, 0.4); st.hits++; st.zaps = (st.zaps || 0) + 1;
+        sh.dead = true; st.energy -= 8 * (1 - 0.4 * easeL()); st.hitAt = now; st.shake = Math.max(st.shake, 0.4); st.hits++; st.zaps = (st.zaps || 0) + 1;
         if (st.phaser > 1) st.phaser--;
         burst(tubePoint(frame(st.s), st.a, SHIP_R), 6, 6); fx('zapped');
       }
@@ -554,9 +556,9 @@ function rivalStep(r, now, dt, vBase) {
     // contenders hunt you: each one tries to sit just behind you (4 / 14 / 26 m), matching your real speed (afterburner
     // included) plus a catch-up push that grows with the distance. Slack off and their own pace (faster than your cruise)
     // carries them past; only steady burning, clean lines and phaser hits keep them behind you.
-    const gap = r.s - st.s, want = st.s - [4, 14, 26][r.i];
+    const gap = r.s - st.s, want = st.s - [4, 14, 26][r.i] - [12, 16, 20][r.i] * easeL();   // early levels: they hang a little further back
     const err = want - r.s;                                  // > 0: they're behind where they want to be
-    if (err > 0) tv = Math.max(tv, st.v * (0.98 + 0.012 * levelD()) + Math.min(err, 60) * 0.55);
+    if (err > 0) tv = Math.max(tv, st.v * (0.98 + 0.012 * levelD() - 0.07 * easeL()) + Math.min(err, 60) * (0.55 - 0.2 * easeL()));
     else if (gap > 140) tv *= 0.9;                           // don't vanish over the horizon either
     if (Math.sin(now * 0.31 + r.wob) > 0.92) tv *= 1.25;     // occasional burns
     tv = Math.min(tv, vBase * 2.4);
@@ -564,7 +566,7 @@ function rivalStep(r, now, dt, vBase) {
   const braking = o && o.s - r.s < 14 && obsBlocks(o, r.a, now - o.born) ? 1 : 0;
   if (braking) tv *= 0.7;
   r.braking = braking || tv < r.v - 2 ? 1 : Math.max(0, r.braking - dt * 3);
-  tv *= 1 + 0.03 * levelD();
+  tv *= (1 + 0.03 * levelD()) * (1 - (r.kind === 'contender' ? 0.09 : 0.04) * easeL());
   r.v += (tv - r.v) * Math.min(1, dt * (r.kind === 'contender' ? 2.6 : 1.6));
   rivalGun(r, now, dt);
   r.s += r.v * dt;
@@ -726,7 +728,7 @@ function step(inp, now, dt) {
   for (const b of beacons) {
     if (!b.alive || !(s0 < b.s && st.s >= b.s)) continue;
     b.alive = false;
-    if (Math.abs(wrap(st.a - b.a)) < 0.4) {
+    if (Math.abs(wrap(st.a - b.a)) < 0.4 + 0.25 * easeL()) {   // wider grab on the early levels
       const before = st.phaser; st.phaser = Math.min(4, st.phaser + (b.gold ? 2 : 1)); fx('upgrade', st.phaser, b.gold);
       st.energy = 100; st.inv = Math.max(st.inv, 0.6);   // an upgrade also rebuilds the whole ship, so you can use the new guns right away   // blue +1 gun, gold +2: single, double, triple, QUAD
       const name = ['', 'SINGLE', 'DOUBLE', 'TRIPLE', 'QUAD'][st.phaser] + ' PHASERS' + (st.phaser === 4 ? '!!' : '!');
@@ -1237,6 +1239,7 @@ const CAMP_N = 8, MODES = ['song', 'trial', 'campaign'];
 let campLevels = [], campLevel = 0;                       // campLevel = the level being played (0-based)
 const campDone = () => +(localStorage.getItem('ctr_camp') || 0);   // how many levels you've cleared
 const levelD = () => mode === 'campaign' ? campLevel : 0;          // difficulty step
+const easeL = () => mode === 'campaign' ? clamp(1 - campLevel / 4) : 0;   // 1 on level 1, fading out by level 5: more upgrades, gentler rivals
 let allSongs = [];
 try { allSongs = await (await fetch('songs.json')).json(); } catch (e) { allSongs = []; }
 const hasInst = allSongs.some(s => s.inst);
